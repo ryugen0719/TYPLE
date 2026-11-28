@@ -1785,7 +1785,7 @@ export function TypingGameStage({
 
     return (
       <section
-        aria-label="タイピングゲーム準備"
+        aria-label="タイピング演習準備"
         data-testid="typing-ready-screen"
         className="w-full max-w-3xl mx-auto flex flex-col justify-center gap-9 py-4"
       >
@@ -1968,16 +1968,21 @@ export function TypingGameStage({
           </div>
         </div>
 
-        {/* Zone 2: Clean 14-Lesson Course Strip + Final Summary + Range Modal Link */}
+        {/* Zone 2: Clean 14-Lesson Course Accuracy Bar Chart + Final Summary + Range Modal Link */}
         {allCourseBars.length > 0 && (
           <div
             data-testid="typing-lesson-bar-chart"
             className="pt-6 border-t border-[#E8EAE6] dark:border-[#2A2E35] space-y-3"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[#202124] dark:text-[#F3F4F2]">
-                授業コース
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-baseline gap-2">
+                <span className="text-xs font-bold text-[#202124] dark:text-[#F3F4F2]">
+                  授業コース別 正答率
+                </span>
+                <span className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6] hidden sm:inline">
+                  全範囲の演習も授業ごとに自動反映
+                </span>
+              </div>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
@@ -2009,7 +2014,7 @@ export function TypingGameStage({
 
             <div
               role="group"
-              aria-label="授業コース別進捗グラフ"
+              aria-label="授業コース別正答率グラフ"
               className="grid gap-1.5 items-end"
               style={{
                 gridTemplateColumns: `repeat(${allCourseBars.length}, minmax(0, 1fr))`,
@@ -2023,43 +2028,60 @@ export function TypingGameStage({
                   lessonObj !== undefined &&
                   selectedLessonIds.includes(lessonObj.lessonId);
                 const isCompleted = bar.total > 0 && bar.mastered >= bar.total;
+                const acc = bar.accuracyPercent;
+                const barFillClass =
+                  acc === null
+                    ? ''
+                    : acc >= 80
+                      ? 'bg-[#94D82D] dark:bg-[#C7F36B]'
+                      : acc >= 50
+                        ? 'bg-[#245BDB] dark:bg-[#5B87F5]'
+                        : 'bg-[#FF885E]';
+                const accTextClass =
+                  acc === null
+                    ? 'text-[#9AA0A6]/70 dark:text-[#6B7280]'
+                    : acc >= 80
+                      ? 'text-[#3D6E0A] dark:text-[#C7F36B]'
+                      : acc >= 50
+                        ? 'text-[#245BDB] dark:text-[#8AB0F8]'
+                        : 'text-[#B8421B] dark:text-[#FF885E]';
+
                 return (
                   <button
                     key={bar.lessonNumber}
                     type="button"
                     data-testid={`course-bar-${bar.lessonNumber}`}
                     aria-pressed={isSelected}
-                    aria-label={`授業${bar.lessonNumber} ${bar.lessonTitle}コースを選択（定着${bar.mastered}/${bar.total}問）`}
-                    title={`授業${bar.lessonNumber}：${bar.lessonTitle}（定着 ${bar.mastered}/${bar.total}問）`}
+                    aria-label={
+                      acc !== null
+                        ? `授業${bar.lessonNumber} ${bar.lessonTitle}コースを選択（正答率${acc}%・定着${bar.mastered}/${bar.total}問）`
+                        : `授業${bar.lessonNumber} ${bar.lessonTitle}コースを選択（未演習）`
+                    }
+                    title={
+                      acc !== null
+                        ? `授業${bar.lessonNumber}：${bar.lessonTitle}（正答率 ${acc}% [${bar.cleanAnswers}/${bar.totalAttempts}]・定着 ${bar.mastered}/${bar.total}問）`
+                        : `授業${bar.lessonNumber}：${bar.lessonTitle}（未演習・全${bar.total}問）`
+                    }
                     onClick={(e) =>
                       handleCourseBarClick(bar.lessonNumber, e.shiftKey)
                     }
-                    className={`group flex flex-col items-center gap-1.5 rounded-lg px-0.5 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-[#5B87F5] ${
+                    className={`group flex flex-col items-center gap-1 rounded-lg px-0.5 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-[#5B87F5] ${
                       isSelected
                         ? 'bg-[#245BDB]/10 dark:bg-[#5B87F5]/16 ring-1 ring-[#245BDB] dark:ring-[#5B87F5]'
                         : 'hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229]'
                     }`}
                   >
-                    <div className="relative w-full h-11 rounded-[4px] bg-[#E8EAE6] dark:bg-[#2A2E35] overflow-hidden">
-                      {bar.touchedPercent > 0 && (
+                    <span
+                      className={`font-mono text-[9px] sm:text-[10px] font-bold tabular-nums leading-none ${accTextClass}`}
+                    >
+                      {acc !== null ? `${acc}%` : '—'}
+                    </span>
+                    <div className="relative w-full h-12 rounded-[4px] bg-[#E8EAE6] dark:bg-[#2A2E35] overflow-hidden">
+                      {acc !== null && (
                         <div
-                          className="absolute inset-x-0 bottom-0 h-full bg-[#245BDB]/45 dark:bg-[#5B87F5]/60 origin-bottom transition-transform duration-200"
+                          className={`absolute inset-x-0 bottom-0 h-full ${barFillClass} origin-bottom transition-transform duration-200`}
                           style={{
-                            transform: `scaleY(${Math.max(
-                              0.08,
-                              bar.touchedPercent / 100
-                            )})`,
-                          }}
-                        />
-                      )}
-                      {bar.masteredPercent > 0 && (
-                        <div
-                          className="absolute inset-x-0 bottom-0 h-full bg-[#94D82D] dark:bg-[#C7F36B] origin-bottom transition-transform duration-200"
-                          style={{
-                            transform: `scaleY(${Math.max(
-                              0.08,
-                              bar.masteredPercent / 100
-                            )})`,
+                            transform: `scaleY(${Math.max(0.08, acc / 100)})`,
                           }}
                         />
                       )}

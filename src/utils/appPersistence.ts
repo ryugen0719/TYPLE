@@ -6,9 +6,11 @@ import type {
 } from '../types/qa';
 import {
   createDefaultTypingProgress,
+  getCardAccuracyStats,
   getCardMemoryLevel,
   syncProgressDate,
   type CardTypingRecord,
+  type DailyStudyEntry,
   type TypingGameRule,
   type TypingOrderMode,
   type TypingProgressStore,
@@ -202,6 +204,8 @@ function mergeCardRecord(
   if (!existing) return incoming;
   const existingLevel = getCardMemoryLevel(existing);
   const incomingLevel = getCardMemoryLevel(incoming);
+  const existingAcc = getCardAccuracyStats(existing);
+  const incomingAcc = getCardAccuracyStats(incoming);
   const newer =
     incoming.lastPracticedAt >= existing.lastPracticedAt ? incoming : existing;
   return {
@@ -223,6 +227,8 @@ function mergeCardRecord(
     ),
     learningStep: newer.learningStep ?? existing.learningStep,
     lapses: Math.max(existing.lapses ?? 0, incoming.lapses ?? 0),
+    attempts: Math.max(existingAcc.attempts, incomingAcc.attempts),
+    cleanAnswers: Math.max(existingAcc.cleanAnswers, incomingAcc.cleanAnswers),
   };
 }
 
@@ -261,6 +267,21 @@ export function mergeTypingProgressStores(
     .sort((a, b) => b.playedAt - a.playedAt)
     .slice(0, 50);
 
+  const mergedDailyHistory: Record<string, DailyStudyEntry> = {};
+  const allHistoryKeys = new Set([
+    ...Object.keys(syncedCur.dailyHistory ?? {}),
+    ...Object.keys(syncedInc.dailyHistory ?? {}),
+  ]);
+  for (const dateKey of allHistoryKeys) {
+    const curEntry = syncedCur.dailyHistory?.[dateKey];
+    const incEntry = syncedInc.dailyHistory?.[dateKey];
+    const cleared = Math.max(curEntry?.cleared ?? 0, incEntry?.cleared ?? 0);
+    const rounds = Math.max(curEntry?.rounds ?? 0, incEntry?.rounds ?? 0);
+    if (cleared > 0 || rounds > 0) {
+      mergedDailyHistory[dateKey] = { cleared, rounds };
+    }
+  }
+
   return syncProgressDate(
     {
       version: 1,
@@ -287,6 +308,7 @@ export function mergeTypingProgressStores(
       bestMaxCombo: Math.max(syncedCur.bestMaxCombo, syncedInc.bestMaxCombo),
       cardRecords: mergedCards,
       recentRuns: mergedRuns,
+      dailyHistory: mergedDailyHistory,
     },
     now
   );

@@ -32,6 +32,15 @@ export interface CardTypingRecord {
   learningStep?: number;
   /** Count of genuine memory lapses (skipped, hint used, or >=3 typos) */
   lapses?: number;
+  /** Total attempts on this card across all sessions (for per-lesson accuracy) */
+  attempts?: number;
+  /** Total clean answers without genuine memory miss (for per-lesson accuracy) */
+  cleanAnswers?: number;
+}
+
+export interface DailyStudyEntry {
+  cleared: number;
+  rounds: number;
 }
 
 export interface TypingRunRecord {
@@ -62,8 +71,10 @@ export interface TypingProgressStore {
   bestKeysPerSec: number;
   bestMaxCombo: number;
   cardRecords: Record<string, CardTypingRecord>;
-  /** Local completed round history for the TYPLE Rankings board (capped at 50) */
+  /** Local completed round history for Rankings & Learning History (capped at 50) */
   recentRuns?: TypingRunRecord[];
+  /** Per-day learning log keyed by YYYY-MM-DD */
+  dailyHistory?: Record<string, DailyStudyEntry>;
 }
 
 export interface CardRoundResult {
@@ -145,6 +156,65 @@ export function createDefaultTypingProgress(
     bestKeysPerSec: 0,
     bestMaxCombo: 0,
     cardRecords: {},
+    recentRuns: [],
+    dailyHistory: {},
+  };
+}
+
+export function incrementDailyHistory(
+  prevHistory: Record<string, DailyStudyEntry> | undefined,
+  dateKey: string,
+  clearedDelta: number,
+  roundsDelta: number
+): Record<string, DailyStudyEntry> {
+  const next: Record<string, DailyStudyEntry> = { ...(prevHistory ?? {}) };
+  if (clearedDelta <= 0 && roundsDelta <= 0) {
+    return next;
+  }
+  const existing = next[dateKey] ?? { cleared: 0, rounds: 0 };
+  next[dateKey] = {
+    cleared: existing.cleared + Math.max(0, clearedDelta),
+    rounds: existing.rounds + Math.max(0, roundsDelta),
+  };
+
+  // Cap stored history at 365 days to keep localStorage lean
+  const keys = Object.keys(next);
+  if (keys.length > 365) {
+    keys.sort();
+    for (const oldKey of keys.slice(0, keys.length - 365)) {
+      delete next[oldKey];
+    }
+  }
+  return next;
+}
+
+export function getCardAccuracyStats(record?: CardTypingRecord): {
+  attempts: number;
+  cleanAnswers: number;
+  accuracyPercent: number | null;
+} {
+  if (!record) {
+    return { attempts: 0, cleanAnswers: 0, accuracyPercent: null };
+  }
+  const cleanAnswers =
+    typeof record.cleanAnswers === 'number' && Number.isFinite(record.cleanAnswers)
+      ? Math.max(0, record.cleanAnswers)
+      : Math.max(0, record.perfectClears ?? 0);
+
+  const derivedLegacyAttempts = Math.max(
+    cleanAnswers,
+    (record.clears ?? 0) + Math.max(record.skips ?? 0, record.lapses ?? 0)
+  );
+  const attempts =
+    typeof record.attempts === 'number' && Number.isFinite(record.attempts)
+      ? Math.max(cleanAnswers, record.attempts)
+      : derivedLegacyAttempts;
+
+  return {
+    attempts,
+    cleanAnswers,
+    accuracyPercent:
+      attempts > 0 ? Math.round((cleanAnswers / attempts) * 100) : null,
   };
 }
 
@@ -433,17 +503,25 @@ export function getWeakCardsInPool(
 }
 
 export interface LessonMasteryBar {
+  lessonId: string;
   lessonNumber: number;
   lessonTitle: string;
   total: number;
+  attemptedCards: number;
   mastered: number;
   learning: number;
+  totalAttempts: number;
+  cleanAnswers: number;
+  /** Per-lesson accuracy rate (0..100) aggregated from individual card records, even from 全範囲 runs */
+  accuracyPercent: number | null;
   masteredPercent: number;
   touchedPercent: number;
 }
 
 /**
- * Aggregates chronological lesson-by-lesson mastery statistics for bar charts.
+ * Aggregates chronological lesson-by-lesson accuracy and mastery statistics for bar charts.
+ * Because outcomes are recorded per cardId, practicing in 全範囲 automatically reflects
+ * in each card's respective lesson bar.
  */
 export function buildLessonMasteryBars(
   cards: QaCard[],
@@ -451,20 +529,40 @@ export function buildLessonMasteryBars(
 ): LessonMasteryBar[] {
   const byLesson = new Map<
     number,
-    { title: string; total: number; mastered: number; learning: number }
+    {
+      lessonId: string;
+      title: string;
+      total: number;
+      attemptedCards: number;
+      mastered: number;
+      learning: number;
+      totalAttempts: number;
+      cleanAnswers: number;
+    }
   >();
 
   for (const card of cards) {
     if (card.lessonNumber === null) continue;
     const entry = byLesson.get(card.lessonNumber) ?? {
+      lessonId: card.lessonId,
       title: card.lessonTitle ?? `授業${card.lessonNumber}`,
       total: 0,
+      attemptedCards: 0,
       mastered: 0,
       learning: 0,
+      totalAttempts: 0,
+      cleanAnswers: 0,
     };
     entry.total += 1;
     const rec = store.cardRecords[card.id];
     const lvl = getCardMemoryLevel(rec);
+    const acc = getCardAccuracyStats(rec);
+    if (rec && (acc.attempts > 0 || lvl >= 1 || rec.clears > 0 || rec.skips > 0)) {
+      entry.attemptedCards += 1;
+    }
+    entry.totalAttempts += acc.attempts;
+    entry.cleanAnswers += acc.cleanAnswers;
+
     if (isCardMastered(rec)) {
       entry.mastered += 1;
     } else if (lvl >= 1 || (rec?.clears ?? 0) > 0) {
@@ -478,17 +576,111 @@ export function buildLessonMasteryBars(
     .map(([lessonNumber, stats]) => {
       const touched = stats.mastered + stats.learning;
       return {
+        lessonId: stats.lessonId,
         lessonNumber,
         lessonTitle: stats.title,
         total: stats.total,
+        attemptedCards: stats.attemptedCards,
         mastered: stats.mastered,
         learning: stats.learning,
+        totalAttempts: stats.totalAttempts,
+        cleanAnswers: stats.cleanAnswers,
+        accuracyPercent:
+          stats.totalAttempts > 0
+            ? Math.round((stats.cleanAnswers / stats.totalAttempts) * 100)
+            : null,
         masteredPercent:
           stats.total === 0 ? 0 : Math.round((stats.mastered / stats.total) * 100),
         touchedPercent:
           stats.total === 0 ? 0 : Math.round((touched / stats.total) * 100),
       };
     });
+}
+
+export interface DailyStudyBar {
+  dateKey: string;
+  shortLabel: string;
+  weekdayLabel: string;
+  cleared: number;
+  rounds: number;
+  isToday: boolean;
+  goalReached: boolean;
+}
+
+const WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土'] as const;
+
+/**
+ * Builds an ordered N-day daily study history timeline (oldest -> today) for charts.
+ */
+export function buildDailyStudyHistory(
+  store: TypingProgressStore,
+  days = 14,
+  now: Date = new Date()
+): DailyStudyBar[] {
+  const safeDays = Math.max(1, Math.min(90, Math.floor(days)));
+  const todayKey = getTodayDateKey(now);
+  const history = store.dailyHistory ?? {};
+  const result: DailyStudyBar[] = [];
+
+  for (let offset = safeDays - 1; offset >= 0; offset -= 1) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+    const dateKey = getTodayDateKey(d);
+    const entry = history[dateKey];
+    const isToday = dateKey === todayKey;
+    const legacyTodayCleared =
+      isToday && store.todayDate === todayKey ? store.todayCleared : 0;
+    const cleared = Math.max(entry?.cleared ?? 0, legacyTodayCleared);
+    const rounds = entry?.rounds ?? 0;
+
+    result.push({
+      dateKey,
+      shortLabel: `${d.getMonth() + 1}/${d.getDate()}`,
+      weekdayLabel: WEEKDAY_JA[d.getDay()],
+      cleared,
+      rounds,
+      isToday,
+      goalReached: cleared >= Math.max(1, store.dailyGoal),
+    });
+  }
+
+  return result;
+}
+
+export interface RecentlyStudiedCard {
+  card: QaCard;
+  record: CardTypingRecord;
+  memoryLevel: CardMemoryLevel;
+  attempts: number;
+  cleanAnswers: number;
+  accuracyPercent: number | null;
+  lastPracticedAt: number;
+}
+
+/**
+ * Returns the most recently practiced cards sorted by lastPracticedAt descending.
+ */
+export function getRecentlyStudiedCards(
+  cards: QaCard[],
+  store: TypingProgressStore,
+  limit = 15
+): RecentlyStudiedCard[] {
+  const list: RecentlyStudiedCard[] = [];
+  for (const card of cards) {
+    const rec = store.cardRecords[card.id];
+    if (!rec || !rec.lastPracticedAt) continue;
+    const acc = getCardAccuracyStats(rec);
+    list.push({
+      card,
+      record: rec,
+      memoryLevel: getCardMemoryLevel(rec),
+      attempts: acc.attempts,
+      cleanAnswers: acc.cleanAnswers,
+      accuracyPercent: acc.accuracyPercent,
+      lastPracticedAt: rec.lastPracticedAt,
+    });
+  }
+  list.sort((a, b) => b.lastPracticedAt - a.lastPracticedAt);
+  return list.slice(0, Math.max(1, limit));
 }
 
 /**
@@ -575,11 +767,13 @@ export function recordRoundToProgress(
         ? nowMs + nextIntervalDays * 24 * 60 * 60 * 1000
         : nowMs + REVIEW_INTERVAL_MS[nextLevel];
 
+    const prevAcc = getCardAccuracyStats(prev);
+    const isCleanAnswer = !outcome.skipped && !memoryMiss;
+
     const updated: CardTypingRecord = {
       clears: (prev?.clears ?? 0) + (outcome.skipped ? 0 : 1),
       perfectClears:
-        (prev?.perfectClears ?? 0) +
-        (!outcome.skipped && !memoryMiss ? 1 : 0),
+        (prev?.perfectClears ?? 0) + (isCleanAnswer ? 1 : 0),
       misses: (prev?.misses ?? 0) + outcome.missCount,
       skips: outcome.skipped
         ? (prev?.skips ?? 0) + 1
@@ -600,6 +794,8 @@ export function recordRoundToProgress(
       intervalDays: nextIntervalDays,
       learningStep: memoryMiss ? 0 : nextLevel >= 2 ? 1 : 0,
       lapses: (prev?.lapses ?? 0) + (memoryMiss ? 1 : 0),
+      attempts: prevAcc.attempts + 1,
+      cleanAnswers: prevAcc.cleanAnswers + (isCleanAnswer ? 1 : 0),
     };
 
     nextCardRecords[outcome.cardId] = updated;
@@ -640,6 +836,13 @@ export function recordRoundToProgress(
     nextLastActiveDate = today;
   }
 
+  const nextDailyHistory = incrementDailyHistory(
+    synced.dailyHistory,
+    today,
+    clearedInRound,
+    1
+  );
+
   const nextStore: TypingProgressStore = {
     ...synced,
     todayDate: today,
@@ -659,6 +862,7 @@ export function recordRoundToProgress(
     bestKeysPerSec: Math.max(synced.bestKeysPerSec, params.keysPerSec),
     bestMaxCombo: Math.max(synced.bestMaxCombo, params.maxCombo),
     cardRecords: nextCardRecords,
+    dailyHistory: nextDailyHistory,
   };
 
   return {
@@ -706,11 +910,13 @@ export function recordCardOutcomeToProgress(
       ? nowMs + nextIntervalDays * 24 * 60 * 60 * 1000
       : nowMs + REVIEW_INTERVAL_MS[nextLevel];
 
+  const prevAcc = getCardAccuracyStats(prev);
+  const isCleanAnswer = !outcome.skipped && !memoryMiss;
+
   const updated: CardTypingRecord = {
     clears: (prev?.clears ?? 0) + (outcome.skipped ? 0 : 1),
     perfectClears:
-      (prev?.perfectClears ?? 0) +
-      (!outcome.skipped && !memoryMiss ? 1 : 0),
+      (prev?.perfectClears ?? 0) + (isCleanAnswer ? 1 : 0),
     misses: (prev?.misses ?? 0) + outcome.missCount,
     skips: outcome.skipped
       ? (prev?.skips ?? 0) + 1
@@ -731,6 +937,8 @@ export function recordCardOutcomeToProgress(
     intervalDays: nextIntervalDays,
     learningStep: memoryMiss ? 0 : nextLevel >= 2 ? 1 : 0,
     lapses: (prev?.lapses ?? 0) + (memoryMiss ? 1 : 0),
+    attempts: prevAcc.attempts + 1,
+    cleanAnswers: prevAcc.cleanAnswers + (isCleanAnswer ? 1 : 0),
   };
 
   const clearedDelta = outcome.skipped ? 0 : 1;
@@ -754,6 +962,13 @@ export function recordCardOutcomeToProgress(
     nextLastActiveDate = today;
   }
 
+  const nextDailyHistory = incrementDailyHistory(
+    synced.dailyHistory,
+    today,
+    clearedDelta,
+    0
+  );
+
   const nextStore: TypingProgressStore = {
     ...synced,
     todayDate: today,
@@ -765,6 +980,7 @@ export function recordCardOutcomeToProgress(
       ...synced.cardRecords,
       [outcome.cardId]: updated,
     },
+    dailyHistory: nextDailyHistory,
   };
 
   return {
@@ -844,6 +1060,9 @@ export function recordRoundStatsToProgress(
         ].slice(0, 50)
       : existingRuns;
 
+  const today = getTodayDateKey(now);
+  const nextDailyHistory = incrementDailyHistory(synced.dailyHistory, today, 0, 1);
+
   const nextStore: TypingProgressStore = {
     ...synced,
     totalRounds: synced.totalRounds + 1,
@@ -858,6 +1077,7 @@ export function recordRoundStatsToProgress(
     bestKeysPerSec: Math.max(synced.bestKeysPerSec, params.keysPerSec),
     bestMaxCombo: Math.max(synced.bestMaxCombo, params.maxCombo),
     recentRuns: nextRuns,
+    dailyHistory: nextDailyHistory,
   };
 
   return {
@@ -888,6 +1108,10 @@ export function loadTypingProgress(now: Date = new Date()): TypingProgressStore 
           ? parsed.cardRecords
           : {},
       recentRuns: Array.isArray(parsed.recentRuns) ? parsed.recentRuns : [],
+      dailyHistory:
+        parsed.dailyHistory && typeof parsed.dailyHistory === 'object'
+          ? parsed.dailyHistory
+          : {},
     };
     return syncProgressDate(merged, now);
   } catch {

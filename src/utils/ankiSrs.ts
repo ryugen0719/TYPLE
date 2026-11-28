@@ -1,6 +1,11 @@
 import type { QaCard } from '../types/qa';
 import {
+  getCardAccuracyStats,
   getCardMemoryLevel,
+  getTodayDateKey,
+  getYesterdayDateKey,
+  incrementDailyHistory,
+  syncProgressDate,
   type CardMemoryLevel,
   type CardTypingRecord,
   type TypingProgressStore,
@@ -296,15 +301,19 @@ export function applyAnkiRatingToProgress(
   now: Date = new Date()
 ): { nextStore: TypingProgressStore; preview: AnkiSchedulePreview } {
   const nowMs = now.getTime();
-  const prev = store.cardRecords[cardId];
+  const synced = syncProgressDate(store, now);
+  const today = getTodayDateKey(now);
+  const yesterday = getYesterdayDateKey(now);
+  const prev = synced.cardRecords[cardId];
+  const prevAcc = getCardAccuracyStats(prev);
   const preview = previewAnkiRating(prev, rating);
 
   const isRecallSuccess = rating !== 'again';
+  const isCleanAnswer = rating === 'good' || rating === 'easy';
   const nextRecord: CardTypingRecord = {
     clears: (prev?.clears ?? 0) + (isRecallSuccess ? 1 : 0),
     perfectClears:
-      (prev?.perfectClears ?? 0) +
-      (rating === 'good' || rating === 'easy' ? 1 : 0),
+      (prev?.perfectClears ?? 0) + (isCleanAnswer ? 1 : 0),
     misses: prev?.misses ?? 0,
     skips:
       preview.nextState === 'review'
@@ -320,18 +329,43 @@ export function applyAnkiRatingToProgress(
     intervalDays: preview.nextIntervalDays,
     learningStep: preview.nextLearningStep,
     lapses: (prev?.lapses ?? 0) + (rating === 'again' ? 1 : 0),
+    attempts: prevAcc.attempts + 1,
+    cleanAnswers: prevAcc.cleanAnswers + (isCleanAnswer ? 1 : 0),
   };
+
+  const clearedDelta = isRecallSuccess ? 1 : 0;
+  let nextStreakDays = synced.streakDays;
+  let nextLastActiveDate = synced.lastActiveDate;
+  if (clearedDelta > 0) {
+    if (synced.lastActiveDate === today) {
+      nextStreakDays = Math.max(1, synced.streakDays);
+    } else if (synced.lastActiveDate === yesterday) {
+      nextStreakDays = synced.streakDays + 1;
+    } else {
+      nextStreakDays = 1;
+    }
+    nextLastActiveDate = today;
+  }
 
   return {
     preview,
     nextStore: {
-      ...store,
-      todayCleared: store.todayCleared + (isRecallSuccess ? 1 : 0),
-      totalCleared: store.totalCleared + (isRecallSuccess ? 1 : 0),
+      ...synced,
+      todayDate: today,
+      todayCleared: synced.todayCleared + clearedDelta,
+      streakDays: nextStreakDays,
+      lastActiveDate: nextLastActiveDate,
+      totalCleared: synced.totalCleared + clearedDelta,
       cardRecords: {
-        ...store.cardRecords,
+        ...synced.cardRecords,
         [cardId]: nextRecord,
       },
+      dailyHistory: incrementDailyHistory(
+        synced.dailyHistory,
+        today,
+        clearedDelta,
+        0
+      ),
     },
   };
 }

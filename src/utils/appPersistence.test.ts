@@ -123,9 +123,13 @@ test('backup export and non-destructive merge preserve higher progress levels', 
 
   assert.equal(restored.restoredCardsCount, 1);
   assert.equal(restored.typingProgress.cardRecords['card_a']?.memoryLevel, 2);
+  assert.equal(restored.typingProgress.cardRecords['card_a']?.attempts, 2);
+  assert.equal(restored.typingProgress.cardRecords['card_a']?.cleanAnswers, 2);
   assert.equal(restored.typingProgress.cardRecords['card_b']?.memoryLevel, 1);
   assert.equal(restored.typingProgress.recentRuns?.length, 1);
   assert.equal(restored.typingProgress.recentRuns?.[0]?.score, 1800);
+  assert.equal(restored.typingProgress.dailyHistory?.['2026-05-02']?.cleared, 2);
+  assert.equal(restored.typingProgress.dailyHistory?.['2026-05-02']?.rounds, 1);
   assert.deepEqual(restored.session.selectedLessonIds, ['lesson_20', 'lesson_21']);
   assert.equal(restored.session.appMode, 'typing');
 });

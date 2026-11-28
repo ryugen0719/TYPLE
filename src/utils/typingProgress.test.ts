@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { QaCard } from '../types/qa';
 import {
+  buildDailyStudyHistory,
   buildLessonMasteryBars,
   calculateCardClearBonus,
   calculateHitPoints,
@@ -11,6 +12,9 @@ import {
   getCardMemoryLevel,
   getComboMultiplier,
   getRangeMasteryStats,
+  getRecentlyStudiedCards,
+  recordCardOutcomeToProgress,
+  recordRoundStatsToProgress,
   recordRoundToProgress,
   selectCardsForRound,
   syncProgressDate,
@@ -288,4 +292,122 @@ test('buildLessonMasteryBars aggregates chronological lesson bar data accurately
   assert.equal(bars[0].touchedPercent, 100);
   assert.equal(bars[1].lessonNumber, 21);
   assert.equal(bars[1].touchedPercent, 0);
+  assert.equal(bars[1].accuracyPercent, null);
 });
+
+test('per-lesson accuracy bar chart reflects outcomes from 全範囲 single-pass runs accurately', () => {
+  const cards = [
+    makeCard('l20-a', 20),
+    makeCard('l20-b', 20),
+    makeCard('l21-a', 21),
+    makeCard('l21-b', 21),
+    makeCard('l22-a', 22),
+  ];
+  const now = new Date(2026, 10, 28, 10, 0, 0);
+  let store = createDefaultTypingProgress(now);
+
+  // Simulate a single 全範囲 session touching cards across lessons 20 and 21 (none mastered yet)
+  store = recordCardOutcomeToProgress(
+    store,
+    { cardId: 'l20-a', skipped: false, hadMiss: false, hintUsed: false, missCount: 0 },
+    new Date(2026, 10, 28, 10, 1, 0)
+  ).nextStore;
+  store = recordCardOutcomeToProgress(
+    store,
+    { cardId: 'l20-b', skipped: false, hadMiss: true, hintUsed: false, missCount: 1 }, // 1 typo forgiven = clean
+    new Date(2026, 10, 28, 10, 2, 0)
+  ).nextStore;
+  store = recordCardOutcomeToProgress(
+    store,
+    { cardId: 'l21-a', skipped: false, hadMiss: false, hintUsed: true, missCount: 0 }, // hint used = miss
+    new Date(2026, 10, 28, 10, 3, 0)
+  ).nextStore;
+  store = recordCardOutcomeToProgress(
+    store,
+    { cardId: 'l21-b', skipped: false, hadMiss: false, hintUsed: false, missCount: 0 }, // clean
+    new Date(2026, 10, 28, 10, 4, 0)
+  ).nextStore;
+
+  const bars = buildLessonMasteryBars(cards, store);
+  assert.equal(bars.length, 3);
+
+  // Lesson 20: 2/2 clean => 100% accuracy even though mastered is still 0!
+  assert.equal(bars[0].lessonNumber, 20);
+  assert.equal(bars[0].mastered, 0);
+  assert.equal(bars[0].attemptedCards, 2);
+  assert.equal(bars[0].totalAttempts, 2);
+  assert.equal(bars[0].cleanAnswers, 2);
+  assert.equal(bars[0].accuracyPercent, 100);
+
+  // Lesson 21: 1/2 clean => 50% accuracy
+  assert.equal(bars[1].lessonNumber, 21);
+  assert.equal(bars[1].attemptedCards, 2);
+  assert.equal(bars[1].totalAttempts, 2);
+  assert.equal(bars[1].cleanAnswers, 1);
+  assert.equal(bars[1].accuracyPercent, 50);
+
+  // Lesson 22: untouched => null accuracy
+  assert.equal(bars[2].lessonNumber, 22);
+  assert.equal(bars[2].attemptedCards, 0);
+  assert.equal(bars[2].accuracyPercent, null);
+
+  // Recently studied cards sorted newest first
+  const recent = getRecentlyStudiedCards(cards, store, 3);
+  assert.deepEqual(
+    recent.map((r) => r.card.id),
+    ['l21-b', 'l21-a', 'l20-b']
+  );
+  assert.equal(recent[1].accuracyPercent, 0);
+  assert.equal(recent[0].accuracyPercent, 100);
+});
+
+test('buildDailyStudyHistory builds a 14-day timeline with daily counts and goal flags', () => {
+  const day1 = new Date(2026, 10, 26, 9, 0, 0);
+  const day3 = new Date(2026, 10, 28, 14, 0, 0);
+  let store = createDefaultTypingProgress(day1);
+  store.dailyGoal = 2;
+
+  store = recordCardOutcomeToProgress(
+    store,
+    { cardId: 'c1', skipped: false, hadMiss: false, hintUsed: false, missCount: 0 },
+    day1
+  ).nextStore;
+  store = recordCardOutcomeToProgress(
+    store,
+    { cardId: 'c2', skipped: false, hadMiss: false, hintUsed: false, missCount: 0 },
+    day1
+  ).nextStore;
+  store = recordRoundStatsToProgress(store, {
+    rule: 'count-10',
+    score: 900,
+    keysPerSec: 3.1,
+    maxCombo: 12,
+    clearedInRound: 2,
+    newlyMasteredCount: 0,
+    memoryLevelUps: 2,
+    goalJustReached: true,
+    now: day1,
+  }).nextStore;
+
+  store = recordCardOutcomeToProgress(
+    store,
+    { cardId: 'c1', skipped: false, hadMiss: false, hintUsed: false, missCount: 0 },
+    day3
+  ).nextStore;
+
+  const history = buildDailyStudyHistory(store, 14, day3);
+  assert.equal(history.length, 14);
+  assert.equal(history[13].dateKey, '2026-11-28');
+  assert.equal(history[13].isToday, true);
+  assert.equal(history[13].cleared, 1);
+  assert.equal(history[13].goalReached, false);
+
+  assert.equal(history[11].dateKey, '2026-11-26');
+  assert.equal(history[11].cleared, 2);
+  assert.equal(history[11].rounds, 1);
+  assert.equal(history[11].goalReached, true);
+
+  assert.equal(history[12].dateKey, '2026-11-27');
+  assert.equal(history[12].cleared, 0);
+});
+

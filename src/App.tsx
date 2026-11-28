@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
   RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ import {
 import { getAnkiReviewBuckets } from './utils/ankiSrs';
 import { setSfxMasterVolume } from './utils/typingSfx';
 import { AnkiReviewStage } from './components/AnkiReviewStage';
+import { EducationalGuideModal } from './components/EducationalGuideModal';
 import { LearningProgressStage } from './components/LearningProgressStage';
 import { RangePickerModal } from './components/RangePickerModal';
 import { RankingsStage } from './components/RankingsStage';
@@ -135,6 +137,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocus, setSettingsFocus] = useState<'audio' | 'range'>('audio');
   const [rangePickerOpen, setRangePickerOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
 
   const appMode: AppMode = session.appMode;
@@ -463,7 +466,7 @@ export default function App() {
     [activeCursorKey, updateSession]
   );
 
-  const isAnyModalOpen = settingsOpen || rangePickerOpen;
+  const isAnyModalOpen = settingsOpen || rangePickerOpen || guideOpen;
 
   // Global mode, range & theme shortcuts (Alt+1 Typing, Alt+2 Review, Alt+3 Progress, Alt+4 Rankings, Alt+L Range, Alt+D Theme)
   useEffect(() => {
@@ -473,21 +476,25 @@ export default function App() {
         e.preventDefault();
         setSettingsOpen(false);
         setRangePickerOpen(false);
+        setGuideOpen(false);
         handleSwitchMode('typing');
       } else if (e.key === '2') {
         e.preventDefault();
         setSettingsOpen(false);
         setRangePickerOpen(false);
+        setGuideOpen(false);
         handleSwitchMode('review');
       } else if (e.key === '3') {
         e.preventDefault();
         setSettingsOpen(false);
         setRangePickerOpen(false);
+        setGuideOpen(false);
         handleSwitchMode('progress');
       } else if (e.key === '4') {
         e.preventDefault();
         setSettingsOpen(false);
         setRangePickerOpen(false);
+        setGuideOpen(false);
         handleSwitchMode('rankings');
       } else if (e.key.toLowerCase() === 'l') {
         e.preventDefault();
@@ -760,6 +767,41 @@ export default function App() {
           />
         )}
       </main>
+
+      {/* Quiet Institutional Educational Footer */}
+      <footer
+        aria-label="教材情報"
+        data-testid="educational-footer"
+        className="w-full border-t border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5] dark:bg-[#121417] shrink-0"
+      >
+        <div className="w-full max-w-5xl mx-auto px-5 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+          <div className="space-y-0.5">
+            <p className="font-semibold text-[#202124] dark:text-[#E5E7EB]">
+              TYPLE — 高等学校「歴史総合」一問一答・キーボード学習教材
+            </p>
+            <p className="text-[11px] leading-relaxed">
+              定期考査・基礎定着用の無料教育ツール（アカウント登録不要・広告なし・学習履歴は端末ブラウザ内のみに保存）
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="educational-guide-trigger"
+            onClick={() => setGuideOpen(true)}
+            className="inline-flex items-center gap-1.5 self-start sm:self-center px-3 py-1.5 rounded-lg border border-[#E8EAE6] dark:border-[#2A2E35] bg-[#FFFFFF] dark:bg-[#1A1D22] text-xs font-semibold text-[#202124] dark:text-[#F3F4F2] hover:border-[#245BDB] hover:text-[#245BDB] dark:hover:border-[#5B87F5] dark:hover:text-[#8AB0F8] transition-colors whitespace-nowrap shrink-0"
+          >
+            <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>この教材について・利用ガイド</span>
+          </button>
+        </div>
+      </footer>
+
+      {/* Educational Guide & Safety Policy Modal */}
+      <EducationalGuideModal
+        isOpen={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        totalCards={allCards.length}
+        lessonCount={lessons.length}
+      />
 
       {/* Visual Course & Range Picker Modal */}
       <RangePickerModal
