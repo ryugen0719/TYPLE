@@ -51,7 +51,7 @@ export function createDefaultAppSession(): PersistedAppSession {
     typingQuestionFilter: 'all',
     typingOrderMode: 'lesson',
     typingDifficulty: 'normal',
-    typingMemoryRequeue: true,
+    typingMemoryRequeue: false,
     typingCursors: {},
     updatedAt: 0,
   };
@@ -75,7 +75,10 @@ export function sanitizePersistedSession(raw: unknown): PersistedAppSession {
   const obj = raw as Record<string, unknown>;
 
   const appMode: AppMode =
-    obj.appMode === 'typing' || obj.appMode === 'study'
+    obj.appMode === 'typing' ||
+    obj.appMode === 'review' ||
+    obj.appMode === 'progress' ||
+    obj.appMode === 'rankings'
       ? obj.appMode
       : fallback.appMode;
 
@@ -212,6 +215,14 @@ function mergeCardRecord(
       existing.nextReviewAt ?? 0,
       incoming.nextReviewAt ?? 0
     ),
+    srsState: newer.srsState ?? existing.srsState,
+    easeFactor: newer.easeFactor ?? existing.easeFactor,
+    intervalDays: Math.max(
+      existing.intervalDays ?? 0,
+      incoming.intervalDays ?? 0
+    ),
+    learningStep: newer.learningStep ?? existing.learningStep,
+    lapses: Math.max(existing.lapses ?? 0, incoming.lapses ?? 0),
   };
 }
 
@@ -231,6 +242,24 @@ export function mergeTypingProgressStores(
       mergedCards[cardId] = mergeCardRecord(mergedCards[cardId], rec);
     }
   }
+
+  const runMap = new Map<
+    string,
+    NonNullable<TypingProgressStore['recentRuns']>[number]
+  >();
+  for (const run of syncedCur.recentRuns ?? []) {
+    if (run && typeof run.id === 'string') {
+      runMap.set(run.id, run);
+    }
+  }
+  for (const run of syncedInc.recentRuns ?? []) {
+    if (run && typeof run.id === 'string' && !runMap.has(run.id)) {
+      runMap.set(run.id, run);
+    }
+  }
+  const mergedRuns = Array.from(runMap.values())
+    .sort((a, b) => b.playedAt - a.playedAt)
+    .slice(0, 50);
 
   return syncProgressDate(
     {
@@ -257,6 +286,7 @@ export function mergeTypingProgressStores(
       ),
       bestMaxCombo: Math.max(syncedCur.bestMaxCombo, syncedInc.bestMaxCombo),
       cardRecords: mergedCards,
+      recentRuns: mergedRuns,
     },
     now
   );

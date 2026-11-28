@@ -114,25 +114,33 @@ test('evaluateTypingRank assigns S+, S, A, B, and C tiers accurately', () => {
   );
 });
 
-test('computeNextMemoryLevel advances on clean recall and regresses gently on skip/hint', () => {
+test('computeNextMemoryLevel advances on clean recall or 1-2 minor typos and regresses on 3+ typos/skip/hint', () => {
   assert.equal(
-    computeNextMemoryLevel(0, { skipped: false, hadMiss: false, hintUsed: false }),
+    computeNextMemoryLevel(0, { skipped: false, hadMiss: false, hintUsed: false, missCount: 0 }),
     1
   );
   assert.equal(
-    computeNextMemoryLevel(1, { skipped: false, hadMiss: false, hintUsed: false }),
+    computeNextMemoryLevel(1, { skipped: false, hadMiss: true, hintUsed: false, missCount: 1 }),
     2
   );
   assert.equal(
-    computeNextMemoryLevel(4, { skipped: false, hadMiss: false, hintUsed: false }),
+    computeNextMemoryLevel(1, { skipped: false, hadMiss: true, hintUsed: false, missCount: 2 }),
+    2
+  );
+  assert.equal(
+    computeNextMemoryLevel(2, { skipped: false, hadMiss: true, hintUsed: false, missCount: 3 }),
+    1
+  );
+  assert.equal(
+    computeNextMemoryLevel(4, { skipped: false, hadMiss: false, hintUsed: false, missCount: 0 }),
     4
   );
   assert.equal(
-    computeNextMemoryLevel(3, { skipped: false, hadMiss: false, hintUsed: true }),
+    computeNextMemoryLevel(3, { skipped: false, hadMiss: false, hintUsed: true, missCount: 0 }),
     2
   );
   assert.equal(
-    computeNextMemoryLevel(2, { skipped: true, hadMiss: false, hintUsed: false }),
+    computeNextMemoryLevel(2, { skipped: true, hadMiss: false, hintUsed: false, missCount: 0 }),
     1
   );
 });
@@ -229,7 +237,8 @@ test('selectCardsForRound smart mode prioritizes weak -> due -> unpracticed -> m
   const stats = getRangeMasteryStats(cards, store, day2.getTime());
   assert.equal(stats.masteredCount, 1);
   assert.equal(stats.weakCount, 1);
-  assert.equal(stats.dueCount, 1);
+  // Both 'weak' (relearning) and 'due' (interval elapsed) are due for review on day2
+  assert.equal(stats.dueCount, 2);
 
   const ordered = selectCardsForRound(cards, 'smart', store, 42, day2.getTime());
   assert.deepEqual(

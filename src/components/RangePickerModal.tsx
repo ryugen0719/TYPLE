@@ -192,17 +192,17 @@ export function RangePickerModal({
         role="dialog"
         aria-modal="true"
         aria-label="出題範囲を指定"
-        className="relative z-10 w-full max-w-2xl max-h-[88dvh] bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xl flex flex-col overflow-hidden"
+        className="relative z-10 w-full max-w-2xl max-h-[88dvh] bg-white dark:bg-[#1A1D22] rounded-xl border border-[#E8EAE6] dark:border-[#2A2E35] shadow-xl flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3.5 border-b border-[#E8EAE6] dark:border-[#2A2E35] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-baseline gap-2.5 min-w-0">
-            <h2 className="font-reading text-base font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+            <h2 className="font-display text-base font-bold text-[#202124] dark:text-[#F3F4F2] whitespace-nowrap">
               出題範囲を指定
             </h2>
             <span
               data-testid="range-modal-summary"
-              className="text-xs font-mono text-blue-700 dark:text-blue-400 font-semibold truncate tabular-nums"
+              className="text-xs font-mono text-[#245BDB] dark:text-[#8AB0F8] font-semibold truncate tabular-nums"
             >
               {selectedSummary}（{filteredCount} / {totalCount}問）
             </span>
@@ -211,7 +211,7 @@ export function RangePickerModal({
             type="button"
             onClick={onClose}
             aria-label="閉じる"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830] transition-colors shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -219,16 +219,16 @@ export function RangePickerModal({
 
         {/* Instant Presets & 2-Click Contiguous Range Strip */}
         {numberedLessons.length > 0 && (
-          <div className="px-5 py-3 bg-slate-50/80 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
+          <div className="px-5 py-3 bg-[#F7F8F5] dark:bg-[#121417] border-b border-[#E8EAE6] dark:border-[#2A2E35] space-y-2.5 shrink-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 data-testid="range-preset-all"
                 onClick={() => onUpdateFilter({ selectedLessonIds: [] })}
-                className={`px-2.5 py-1 min-h-[30px] rounded-md text-xs font-medium border transition-colors whitespace-nowrap ${
+                className={`px-2.5 py-1 min-h-[30px] rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
                   isAllSelected
-                    ? 'bg-blue-700 dark:bg-blue-600 border-blue-700 dark:border-blue-600 text-white'
-                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-400 dark:hover:border-blue-500'
+                    ? 'bg-[#245BDB] dark:bg-[#5B87F5] border-[#245BDB] dark:border-[#5B87F5] text-white dark:text-[#121417] font-bold'
+                    : 'bg-white dark:bg-[#1A1D22] border-[#E8EAE6] dark:border-[#2A2E35] text-[#202124] dark:text-[#F3F4F2] hover:border-[#245BDB] dark:hover:border-[#5B87F5]'
                 }`}
               >
                 全範囲（{totalCount}問）
@@ -361,10 +361,10 @@ export function RangePickerModal({
                     handleLessonClick(lesson, idx, e.shiftKey);
                   }
                 }}
-                className={`text-left px-3 py-2.5 rounded-lg border transition-colors flex flex-col gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500 ${
+                className={`text-left px-3 py-2.5 rounded-lg border transition-colors flex flex-col gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-[#5B87F5] ${
                   isExplicitlySelected
-                    ? 'border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/50'
-                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50/70 dark:hover:bg-slate-800/60'
+                    ? 'border-[#245BDB] dark:border-[#5B87F5] bg-[#245BDB]/8 dark:bg-[#5B87F5]/14'
+                    : 'border-[#E8EAE6] dark:border-[#2A2E35] bg-white dark:bg-[#1A1D22] hover:border-[#245BDB]/40 dark:hover:border-[#5B87F5]/50 hover:bg-[#F7F8F5] dark:hover:bg-[#242830]'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -373,48 +373,48 @@ export function RangePickerModal({
                       aria-hidden="true"
                       className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors ${
                         isExplicitlySelected
-                          ? 'bg-blue-700 dark:bg-blue-600 border-blue-700 dark:border-blue-600 text-white'
+                          ? 'bg-[#245BDB] dark:bg-[#5B87F5] border-[#245BDB] dark:border-[#5B87F5] text-white dark:text-[#121417]'
                           : isAllSelected
-                            ? 'bg-blue-50 dark:bg-blue-950/70 border-blue-200 dark:border-blue-800 text-blue-500 dark:text-blue-400'
-                            : 'bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-transparent'
+                            ? 'bg-[#245BDB]/10 dark:bg-[#5B87F5]/15 border-[#245BDB]/30 dark:border-[#5B87F5]/40 text-[#245BDB] dark:text-[#8AB0F8]'
+                            : 'bg-white dark:bg-[#121417] border-[#D5D8D2] dark:border-[#3A3F49] text-transparent'
                       }`}
                     >
                       <Check className="w-3 h-3" />
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-baseline gap-1.5">
-                        <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
+                        <span className="font-mono text-xs font-bold text-[#202124] dark:text-[#F3F4F2] tabular-nums shrink-0">
                           {lesson.lessonNumber !== null
                             ? `授業${lesson.lessonNumber}`
                             : 'その他'}
                         </span>
-                        <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
+                        <span className="font-mono text-[11px] text-[#5F6368] dark:text-[#9AA0A6] tabular-nums shrink-0">
                           {lesson.totalCount}問
                         </span>
                       </div>
-                      <p className="text-xs text-slate-700 dark:text-slate-300 leading-snug line-clamp-1">
+                      <p className="text-xs text-[#5F6368] dark:text-[#C5C8CE] leading-snug line-clamp-1">
                         {lesson.lessonTitle}
                       </p>
                     </div>
                   </div>
                   {bar && (
-                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0 pt-0.5">
+                    <span className="font-mono text-[10px] text-[#5F6368] dark:text-[#9AA0A6] tabular-nums shrink-0 pt-0.5">
                       {bar.mastered}/{bar.total}
                     </span>
                   )}
                 </div>
 
                 {/* Live Mini Progress Bar */}
-                <div className="h-1 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden relative">
+                <div className="h-1.5 w-full bg-[#E8EAE6] dark:bg-[#2A2E35] rounded-full overflow-hidden relative">
                   {touchedPct > 0 && (
                     <div
-                      className="absolute inset-y-0 left-0 w-full bg-blue-300 dark:bg-blue-500/70 origin-left"
+                      className="absolute inset-y-0 left-0 w-full bg-[#245BDB]/45 dark:bg-[#5B87F5]/55 origin-left"
                       style={{ transform: `scaleX(${Math.max(0.05, touchedPct / 100)})` }}
                     />
                   )}
                   {masteredPct > 0 && (
                     <div
-                      className="relative h-full bg-emerald-600 dark:bg-emerald-500 origin-left"
+                      className="relative h-full bg-[#94D82D] dark:bg-[#C7F36B] origin-left"
                       style={{ transform: `scaleX(${Math.max(0.05, masteredPct / 100)})` }}
                     />
                   )}
@@ -425,13 +425,13 @@ export function RangePickerModal({
         </div>
 
         {/* Footer: Importance Filter & Confirm CTA */}
-        <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3 border-t border-[#E8EAE6] dark:border-[#2A2E35] bg-white dark:bg-[#1A1D22] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2">
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">重要度</span>
+            <span className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6]">重要度</span>
             <div
               role="group"
               aria-label="重要度"
-              className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md"
+              className="inline-flex items-center p-0.5 bg-[#EEF0EB] dark:bg-[#121417] rounded-lg"
             >
               {IMPORTANCE_OPTIONS.map((opt) => {
                 const active = filter.importance === opt.id;
@@ -441,10 +441,10 @@ export function RangePickerModal({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onUpdateFilter({ importance: opt.id })}
-                    className={`px-2 py-1 min-h-[26px] text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+                    className={`px-2 py-1 min-h-[26px] text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        ? 'bg-white dark:bg-[#262B33] text-[#202124] dark:text-[#F3F4F2] shadow-xs'
+                        : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
                     }`}
                   >
                     {opt.label}
@@ -456,7 +456,7 @@ export function RangePickerModal({
               <button
                 type="button"
                 onClick={onResetFilters}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 ml-1"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] ml-1"
               >
                 <RotateCcw className="w-3 h-3" aria-hidden="true" />
                 <span>解除</span>
@@ -468,7 +468,7 @@ export function RangePickerModal({
             type="button"
             data-testid="range-modal-confirm"
             onClick={onClose}
-            className="inline-flex items-center gap-2 px-5 py-2 min-h-[38px] rounded-lg bg-blue-700 dark:bg-blue-600 text-white text-xs sm:text-sm font-bold hover:bg-blue-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-5 py-2 min-h-[40px] rounded-xl bg-[#245BDB] hover:bg-[#1C4BB8] dark:bg-[#5B87F5] dark:hover:bg-[#4875E8] text-white dark:text-[#121417] text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0"
           >
             <span>この範囲で学習する（{filteredCount}問）</span>
             <span className="font-mono text-[11px] opacity-80 hidden sm:inline">

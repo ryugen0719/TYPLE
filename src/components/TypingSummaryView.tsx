@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { ArrowRight, Play, RotateCcw, Volume2 } from 'lucide-react';
+import { ArrowRight, Layers, Play, RotateCcw } from 'lucide-react';
 import type { LessonSummary, QaCard } from '../types/qa';
+import { isCardMemoryMiss } from '../utils/ankiSrs';
 import {
   getCardMemoryLevel,
   getMemoryLevelLabel,
@@ -41,6 +42,8 @@ interface TypingSummaryViewProps {
   progress: TypingProgressStore;
   recordSummary: RecordRoundSummary | null;
   reviewCards: QaCard[];
+  reviewDueCount?: number;
+  onOpenReviewDeck?: () => void;
   selectedReviewIndex: number;
   onSelectReviewIndex: (index: number) => void;
   nextChronologicalRangeLabel: string | null;
@@ -48,7 +51,6 @@ interface TypingSummaryViewProps {
   onRetryMissed: () => void;
   onPlayAgain: () => void;
   onChangeSetup: () => void;
-  onSpeakAnswer: (card: QaCard) => void;
 }
 
 function formatDuration(ms: number): string {
@@ -61,15 +63,15 @@ function formatDuration(ms: number): string {
 function getRankColorClass(rank: TypingRank): string {
   switch (rank) {
     case 'S+':
-      return 'text-amber-600 dark:text-amber-400';
+      return 'inline-block px-3 py-1 rounded-xl bg-[#C7F36B] text-[#1F3506]';
     case 'S':
-      return 'text-blue-700 dark:text-blue-400';
+      return 'text-[#245BDB] dark:text-[#5B87F5]';
     case 'A':
-      return 'text-emerald-700 dark:text-emerald-400';
+      return 'text-[#3D6E0A] dark:text-[#C7F36B]';
     case 'B':
-      return 'text-slate-800 dark:text-slate-200';
+      return 'text-[#202124] dark:text-[#F3F4F2]';
     case 'C':
-      return 'text-slate-500 dark:text-slate-400';
+      return 'text-[#5F6368] dark:text-[#9AA0A6]';
   }
 }
 
@@ -93,6 +95,8 @@ export function TypingSummaryView({
   progress,
   recordSummary,
   reviewCards,
+  reviewDueCount = 0,
+  onOpenReviewDeck,
   selectedReviewIndex,
   onSelectReviewIndex,
   nextChronologicalRangeLabel,
@@ -100,7 +104,6 @@ export function TypingSummaryView({
   onRetryMissed,
   onPlayAgain,
   onChangeSetup,
-  onSpeakAnswer,
 }: TypingSummaryViewProps) {
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
 
@@ -134,7 +137,7 @@ export function TypingSummaryView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="flex items-baseline gap-5">
           <div className="shrink-0">
-            <span className="block text-[11px] font-bold tracking-widest text-slate-400 dark:text-slate-500">
+            <span className="block text-[11px] font-bold tracking-widest text-[#5F6368] dark:text-[#9AA0A6]">
               RANK
             </span>
             <span
@@ -146,7 +149,7 @@ export function TypingSummaryView({
           </div>
 
           <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
               <span>{rule === 'time-60' ? '60秒タイムアタック' : 'ラウンド結果'}</span>
               <span aria-hidden="true">·</span>
               <span>{rangeSummary}</span>
@@ -156,17 +159,17 @@ export function TypingSummaryView({
             <div className="flex flex-wrap items-baseline gap-3">
               <span
                 data-testid="typing-final-score"
-                className="font-mono text-3xl sm:text-4xl font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                className="font-mono text-3xl sm:text-4xl font-bold text-[#202124] dark:text-[#F3F4F2] tabular-nums"
               >
                 {score.toLocaleString()}
-                <span className="text-sm font-medium text-slate-400 dark:text-slate-500 ml-1">
+                <span className="text-sm font-medium text-[#5F6368] dark:text-[#9AA0A6] ml-1">
                   pt
                 </span>
               </span>
               {recordSummary?.isNewBestScore && (
                 <span
                   data-testid="typing-new-best"
-                  className="text-xs font-bold tracking-wider text-amber-600 dark:text-amber-400"
+                  className="text-xs font-bold tracking-wider text-[#B8421B] dark:text-[#FF885E]"
                 >
                   NEW BEST
                   {scoreDelta !== null && scoreDelta > 0
@@ -175,7 +178,7 @@ export function TypingSummaryView({
                 </span>
               )}
             </div>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
+            <p className="text-sm text-[#5F6368] dark:text-[#9AA0A6]">
               {getRankMessage(rank)}
             </p>
           </div>
@@ -183,15 +186,15 @@ export function TypingSummaryView({
       </div>
 
       {/* Unboxed 4-Metric KPI Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-4 border-y border-slate-200 dark:border-slate-800">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-5 border-y border-[#E8EAE6] dark:border-[#2A2E35]">
         <div>
-          <span className="block text-xs text-slate-500 dark:text-slate-400">
+          <span className="block text-xs text-[#5F6368] dark:text-[#9AA0A6]">
             クリア数
           </span>
-          <span className="font-mono text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+          <span className="font-mono text-2xl sm:text-3xl font-bold text-[#202124] dark:text-[#F3F4F2] tabular-nums">
             {clearedCount}
             {rule !== 'time-60' && (
-              <span className="text-sm font-medium text-slate-400 dark:text-slate-500">
+              <span className="text-sm font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                 /{outcomes.length}
               </span>
             )}
@@ -199,11 +202,11 @@ export function TypingSummaryView({
           {(noHintClearCount > 0 || perfectCount > 0) && (
             <span
               data-testid="typing-summary-no-hint"
-              className="block text-[11px] font-medium tabular-nums mt-0.5 text-emerald-700 dark:text-emerald-400"
+              className="block text-[11px] font-semibold tabular-nums mt-0.5 text-[#3D6E0A] dark:text-[#C7F36B]"
             >
               ノーヒント {noHintClearCount}問
               {perfectCount > 0 && (
-                <span className="text-slate-400 dark:text-slate-500 ml-1">
+                <span className="text-[#5F6368] dark:text-[#9AA0A6] ml-1">
                   (ノーミス {perfectCount})
                 </span>
               )}
@@ -211,45 +214,45 @@ export function TypingSummaryView({
           )}
         </div>
         <div>
-          <span className="block text-xs text-slate-500 dark:text-slate-400">
+          <span className="block text-xs text-[#5F6368] dark:text-[#9AA0A6]">
             正確率
           </span>
-          <span className="font-mono text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+          <span className="font-mono text-2xl sm:text-3xl font-bold text-[#202124] dark:text-[#F3F4F2] tabular-nums">
             {accuracyPct}
-            <span className="text-sm font-medium text-slate-400 dark:text-slate-500">
+            <span className="text-sm font-medium text-[#5F6368] dark:text-[#9AA0A6]">
               %
             </span>
           </span>
         </div>
         <div>
           <div className="flex items-center gap-1.5">
-            <span className="text-xs text-slate-500 dark:text-slate-400">
+            <span className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
               最大コンボ
             </span>
             {recordSummary?.isNewBestCombo && (
-              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
+              <span className="text-[10px] font-bold text-[#B8421B] dark:text-[#FF885E]">
                 BEST
               </span>
             )}
           </div>
-          <span className="font-mono text-2xl sm:text-3xl font-bold text-blue-700 dark:text-blue-400 tabular-nums">
+          <span className="font-mono text-2xl sm:text-3xl font-bold text-[#245BDB] dark:text-[#5B87F5] tabular-nums">
             {maxCombo}
           </span>
         </div>
         <div>
           <div className="flex items-center gap-1.5">
-            <span className="text-xs text-slate-500 dark:text-slate-400">
+            <span className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
               平均速度
             </span>
             {recordSummary?.isNewBestKps && (
-              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
+              <span className="text-[10px] font-bold text-[#B8421B] dark:text-[#FF885E]">
                 BEST
               </span>
             )}
           </div>
-          <span className="font-mono text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+          <span className="font-mono text-2xl sm:text-3xl font-bold text-[#202124] dark:text-[#F3F4F2] tabular-nums">
             {keysPerSec.toFixed(1)}
-            <span className="text-xs font-medium text-slate-400 dark:text-slate-500 ml-0.5">
+            <span className="text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] ml-0.5">
               打/秒
             </span>
           </span>
@@ -260,24 +263,24 @@ export function TypingSummaryView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-1">
         <div className="flex-1 max-w-md space-y-1.5">
           <div className="flex items-center justify-between text-xs tabular-nums">
-            <span className="font-medium text-slate-700 dark:text-slate-200">
+            <span className="font-semibold text-[#202124] dark:text-[#F3F4F2]">
               今日の目標：{progress.todayCleared} / {progress.dailyGoal}問
               {progress.todayCleared >= progress.dailyGoal && (
-                <span className="ml-2 font-bold text-emerald-700 dark:text-emerald-400">
+                <span className="ml-2 font-bold text-[#3D6E0A] dark:text-[#C7F36B]">
                   達成
                 </span>
               )}
             </span>
-            <span className="text-slate-500 dark:text-slate-400">
+            <span className="text-[#5F6368] dark:text-[#9AA0A6]">
               連続 {progress.streakDays}日
             </span>
           </div>
-          <div className="h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+          <div className="h-2.5 w-full bg-[#E8EAE6] dark:bg-[#2A2E35] rounded-full overflow-hidden">
             <div
               className={`h-full origin-left transition-transform duration-200 ${
                 progress.todayCleared >= progress.dailyGoal
-                  ? 'bg-emerald-600 dark:bg-emerald-500'
-                  : 'bg-blue-600 dark:bg-blue-500'
+                  ? 'bg-[#C7F36B]'
+                  : 'bg-[#245BDB] dark:bg-[#5B87F5]'
               }`}
               style={{
                 transform: `scaleX(${
@@ -293,23 +296,23 @@ export function TypingSummaryView({
             typeof activeCourseMastered === 'number' &&
             typeof activeCourseTotal === 'number' &&
             activeCourseTotal > 0 && (
-              <span className="font-medium text-slate-700 dark:text-slate-200">
+              <span className="font-medium text-[#202124] dark:text-[#F3F4F2]">
                 授業{activeCourse.lessonNumber} 定着 {activeCourseMastered}/
                 {activeCourseTotal}問
                 {activeCourseMastered >= activeCourseTotal && (
-                  <span className="ml-1.5 font-bold text-emerald-700 dark:text-emerald-400">
+                  <span className="ml-1.5 font-bold text-[#3D6E0A] dark:text-[#C7F36B]">
                     コース完了
                   </span>
                 )}
               </span>
             )}
           {recordSummary && recordSummary.memoryLevelUps > 0 && (
-            <span className="font-bold text-blue-700 dark:text-blue-400">
+            <span className="font-bold text-[#245BDB] dark:text-[#8AB0F8]">
               記憶Lvアップ +{recordSummary.memoryLevelUps}
             </span>
           )}
           {recordSummary && recordSummary.newlyMasteredCount > 0 && (
-            <span className="font-bold text-emerald-700 dark:text-emerald-400">
+            <span className="font-bold text-[#3D6E0A] dark:text-[#C7F36B]">
               新規定着 +{recordSummary.newlyMasteredCount}問
             </span>
           )}
@@ -324,7 +327,7 @@ export function TypingSummaryView({
             data-start="true"
             data-testid="typing-next-batch"
             onClick={onNextChronologicalBatch}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-lg bg-blue-700 dark:bg-blue-600 text-white text-sm font-bold hover:bg-blue-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#245BDB] hover:bg-[#1C4BB8] dark:bg-[#5B87F5] dark:hover:bg-[#4875E8] text-white dark:text-[#121417] text-sm font-bold transition-colors whitespace-nowrap shrink-0"
           >
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
             <span>次へ進む（{nextChronologicalRangeLabel}）</span>
@@ -338,7 +341,7 @@ export function TypingSummaryView({
             data-start="true"
             data-testid="typing-next-course"
             onClick={onAdvanceToNextCourse}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-lg bg-blue-700 dark:bg-blue-600 text-white text-sm font-bold hover:bg-blue-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#245BDB] hover:bg-[#1C4BB8] dark:bg-[#5B87F5] dark:hover:bg-[#4875E8] text-white dark:text-[#121417] text-sm font-bold transition-colors whitespace-nowrap shrink-0"
           >
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
             <span>
@@ -356,7 +359,7 @@ export function TypingSummaryView({
             data-start="true"
             data-testid="typing-play-again"
             onClick={onPlayAgain}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-lg bg-blue-700 dark:bg-blue-600 text-white text-sm font-bold hover:bg-blue-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#245BDB] hover:bg-[#1C4BB8] dark:bg-[#5B87F5] dark:hover:bg-[#4875E8] text-white dark:text-[#121417] text-sm font-bold transition-colors whitespace-nowrap shrink-0"
           >
             <Play className="w-4 h-4 fill-current" aria-hidden="true" />
             <span>もう一度プレイ</span>
@@ -371,13 +374,13 @@ export function TypingSummaryView({
             type="button"
             data-testid="typing-play-again"
             onClick={onPlayAgain}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl border border-[#E8EAE6] dark:border-[#2A2E35] bg-white dark:bg-[#1A1D22] text-sm font-bold text-[#202124] dark:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830] transition-colors whitespace-nowrap shrink-0"
           >
-            <Play className="w-3.5 h-3.5 fill-current text-blue-700 dark:text-blue-400" aria-hidden="true" />
+            <Play className="w-3.5 h-3.5 fill-current text-[#245BDB] dark:text-[#8AB0F8]" aria-hidden="true" />
             <span>
               {activeCourse ? 'もう一度このコースをやる' : 'この範囲をもう1回'}
             </span>
-            <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 hidden sm:inline">
+            <span className="font-mono text-[11px] text-[#5F6368] dark:text-[#9AA0A6] hidden sm:inline">
               P
             </span>
           </button>
@@ -388,17 +391,29 @@ export function TypingSummaryView({
             type="button"
             data-testid="typing-next-course"
             onClick={onAdvanceToNextCourse}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/50 text-blue-900 dark:text-blue-200 text-sm font-bold hover:bg-blue-100/70 dark:hover:bg-blue-900/60 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl border border-[#245BDB]/30 dark:border-[#5B87F5]/40 bg-[#245BDB]/8 dark:bg-[#5B87F5]/14 text-[#245BDB] dark:text-[#8AB0F8] text-sm font-bold hover:bg-[#245BDB]/14 transition-colors whitespace-nowrap shrink-0"
           >
-            <ArrowRight className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
             <span>
               {nextCourse
                 ? `次のコースへ：授業${nextCourse.lessonNumber}`
                 : '最終まとめ（全範囲）へ'}
             </span>
-            <span className="font-mono text-[11px] text-blue-700 dark:text-blue-400 hidden sm:inline">
+            <span className="font-mono text-[11px] opacity-80 hidden sm:inline">
               N
             </span>
+          </button>
+        )}
+
+        {reviewDueCount > 0 && onOpenReviewDeck && (
+          <button
+            type="button"
+            data-testid="typing-summary-open-review"
+            onClick={onOpenReviewDeck}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-[#FF885E]/50 bg-[#FF885E]/10 text-[#B8421B] dark:text-[#FF885E] text-sm font-bold hover:bg-[#FF885E]/18 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Layers className="w-4 h-4" aria-hidden="true" />
+            <span>復習デッキで確認（{reviewDueCount}問）</span>
           </button>
         )}
 
@@ -407,11 +422,11 @@ export function TypingSummaryView({
             type="button"
             data-testid="typing-retry-missed"
             onClick={onRetryMissed}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/50 text-blue-900 dark:text-blue-200 text-sm font-bold hover:bg-blue-100/70 dark:hover:bg-blue-900/60 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-[#245BDB]/30 dark:border-[#5B87F5]/40 bg-[#245BDB]/8 dark:bg-[#5B87F5]/14 text-[#245BDB] dark:text-[#8AB0F8] text-sm font-bold hover:bg-[#245BDB]/14 transition-colors whitespace-nowrap shrink-0"
           >
-            <RotateCcw className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
-            <span>ミス復習（{reviewCards.length}問）</span>
-            <span className="font-mono text-[11px] text-blue-700 dark:text-blue-400 hidden sm:inline">
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+            <span>今回の要復習だけ再挑戦（{reviewCards.length}問）</span>
+            <span className="font-mono text-[11px] opacity-80 hidden sm:inline">
               R
             </span>
           </button>
@@ -420,10 +435,10 @@ export function TypingSummaryView({
         <button
           type="button"
           onClick={onChangeSetup}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl border border-[#E8EAE6] dark:border-[#2A2E35] bg-white dark:bg-[#1A1D22] text-sm font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830] transition-colors whitespace-nowrap shrink-0"
         >
           <span>コース一覧に戻る</span>
-          <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 hidden sm:inline">
+          <span className="font-mono text-[11px] opacity-70 hidden sm:inline">
             Esc
           </span>
         </button>
@@ -433,12 +448,12 @@ export function TypingSummaryView({
       {outcomes.length > 0 && (
         <div className="space-y-3">
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex items-center justify-between text-xs text-[#5F6368] dark:text-[#9AA0A6]">
               <h2 className="font-bold tracking-wider">
                 出題一覧（{outcomes.length}問）
               </h2>
-              <span className="hidden sm:inline font-mono text-[11px] text-slate-400 dark:text-slate-500">
-                ↑↓ 選択 · V 音声再生 · G 音声読み上げへ
+              <span className="hidden sm:inline font-mono text-[11px] opacity-75">
+                ↑↓ 選択 · Enter 次へ · Esc コース一覧
               </span>
             </div>
             {/* Interactive segmented progress bar of the completed round */}
@@ -450,11 +465,12 @@ export function TypingSummaryView({
             >
               {outcomes.map((item, idx) => {
                 const isSelected = idx === selectedReviewIndex;
+                const memoryMiss = isCardMemoryMiss(item);
                 const barTone = item.skipped
-                  ? 'bg-slate-300 dark:bg-slate-700'
-                  : item.hadMiss || item.hintUsed
-                    ? 'bg-blue-500 dark:bg-blue-400'
-                    : 'bg-emerald-500 dark:bg-emerald-400';
+                  ? 'bg-[#D1D5CE] dark:bg-[#2A2E35]'
+                  : memoryMiss
+                    ? 'bg-[#FF885E]'
+                    : 'bg-[#94D82D] dark:bg-[#C7F36B]';
                 return (
                   <button
                     key={`bar-${item.card.id}-${idx}`}
@@ -464,7 +480,7 @@ export function TypingSummaryView({
                     aria-label={`#${idx + 1} ${item.card.answer}を選択`}
                     className={`flex-1 h-full rounded-[3px] transition-opacity ${barTone} ${
                       isSelected
-                        ? 'ring-2 ring-offset-1 ring-slate-900 dark:ring-slate-100 dark:ring-offset-slate-950 opacity-100'
+                        ? 'ring-2 ring-offset-1 ring-[#202124] dark:ring-[#F3F4F2] dark:ring-offset-[#121417] opacity-100'
                         : 'opacity-80 hover:opacity-100'
                     }`}
                   />
@@ -472,32 +488,33 @@ export function TypingSummaryView({
               })}
             </div>
           </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/80 border-t border-slate-200 dark:border-slate-800 max-h-[34vh] overflow-y-auto">
+          <div className="divide-y divide-[#E8EAE6] dark:divide-[#2A2E35] border-t border-[#E8EAE6] dark:border-[#2A2E35] max-h-[34vh] overflow-y-auto">
             {outcomes.map((item, idx) => {
               const isSelected = idx === selectedReviewIndex;
+              const memoryMiss = isCardMemoryMiss(item);
               const memLevel = getCardMemoryLevel(
                 progress.cardRecords[item.card.id]
               );
               const statusLabel = item.skipped
-                ? 'パス'
+                ? 'パス · 復習デッキへ'
                 : item.wasRequeued
                   ? '再出題クリア'
-                  : item.hadMiss && item.hintUsed
-                    ? `ミス${item.missCount} · ヒント`
-                    : item.hadMiss
-                      ? `ノーヒント（ミス${item.missCount}）`
-                      : item.hintUsed
-                        ? 'ヒント使用'
-                        : 'ノーヒント PERFECT';
+                  : memoryMiss && item.hadMiss && item.hintUsed
+                    ? `ミス${item.missCount} · ヒント · 要復習`
+                    : memoryMiss && item.hintUsed
+                      ? 'ヒント使用 · 要復習'
+                      : memoryMiss
+                        ? `ミス${item.missCount} · 要復習`
+                        : item.hadMiss
+                          ? `ノーヒント正解（誤字${item.missCount}・セーフ）`
+                          : 'ノーヒント PERFECT';
               const statusTone = item.skipped
-                ? 'text-rose-700 dark:text-rose-400'
+                ? 'text-[#B8421B] dark:text-[#FF885E]'
                 : item.wasRequeued
-                  ? 'text-blue-700 dark:text-blue-400'
-                  : item.hintUsed
-                    ? 'text-slate-500 dark:text-slate-400'
-                    : item.hadMiss
-                      ? 'text-amber-700 dark:text-amber-400'
-                      : 'text-emerald-700 dark:text-emerald-400';
+                  ? 'text-[#245BDB] dark:text-[#8AB0F8]'
+                  : memoryMiss
+                    ? 'text-[#B8421B] dark:text-[#FF885E]'
+                    : 'text-[#3D6E0A] dark:text-[#C7F36B]';
 
               return (
                 <div
@@ -506,44 +523,44 @@ export function TypingSummaryView({
                     rowRefs.current[idx] = el;
                   }}
                   onClick={() => onSelectReviewIndex(idx)}
-                  className={`py-3 px-2.5 rounded-md flex items-start justify-between gap-4 transition-colors ${
+                  className={`py-3 px-2.5 rounded-lg flex items-start justify-between gap-4 transition-colors ${
                     isSelected
-                      ? 'bg-blue-50/70 dark:bg-blue-950/40'
-                      : 'hover:bg-slate-50/70 dark:hover:bg-slate-900/60'
+                      ? 'bg-[#245BDB]/8 dark:bg-[#5B87F5]/14'
+                      : 'hover:bg-[#EEF0EB]/70 dark:hover:bg-[#1A1D22]'
                   }`}
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-mono text-slate-400 dark:text-slate-500 tabular-nums">
+                      <span className="font-mono text-[#5F6368] dark:text-[#9AA0A6] tabular-nums">
                         #{idx + 1}
                       </span>
-                      <span className="text-slate-300 dark:text-slate-700">·</span>
-                      <span className="text-slate-500 dark:text-slate-400">
+                      <span className="text-[#D1D5CE] dark:text-[#2A2E35]">·</span>
+                      <span className="text-[#5F6368] dark:text-[#9AA0A6]">
                         {item.card.questionType === 'cloze' ? '長文穴埋め' : '語句'}
                       </span>
-                      <span className="text-slate-300 dark:text-slate-700">·</span>
-                      <span className={`font-medium ${statusTone}`}>
+                      <span className="text-[#D1D5CE] dark:text-[#2A2E35]">·</span>
+                      <span className={`font-semibold ${statusTone}`}>
                         {statusLabel}
                       </span>
-                      <span className="text-slate-300 dark:text-slate-700">·</span>
-                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      <span className="text-[#D1D5CE] dark:text-[#2A2E35]">·</span>
+                      <span className="font-mono text-[11px] text-[#5F6368] dark:text-[#9AA0A6] tabular-nums">
                         Lv.{memLevel} {getMemoryLevelLabel(memLevel)}
                       </span>
                     </div>
-                    <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                    <p className="text-sm text-[#5F6368] dark:text-[#9AA0A6] leading-relaxed">
                       {item.card.question}
                     </p>
-                    <p className="font-reading text-base font-bold text-slate-900 dark:text-slate-100">
+                    <p className="font-reading text-base font-bold text-[#202124] dark:text-[#F3F4F2]">
                       {item.card.answer}
                       {item.card.questionType === 'term' &&
                         item.card.reading !== item.card.answer && (
-                          <span className="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400">
+                          <span className="ml-2 text-xs font-normal text-[#5F6368] dark:text-[#9AA0A6]">
                             （{item.card.reading}）
                           </span>
                         )}
                     </p>
                     {item.card.aliases && item.card.aliases.length > 0 && (
-                      <p className="text-xs font-medium text-blue-700 dark:text-blue-400">
+                      <p className="text-xs font-semibold text-[#245BDB] dark:text-[#8AB0F8]">
                         別名：
                         {item.card.aliases
                           .map((a) => `${a.text}（${a.reading}）`)
@@ -551,17 +568,6 @@ export function TypingSummaryView({
                       </p>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSpeakAnswer(item.card);
-                    }}
-                    aria-label={`${item.card.answer}を読み上げる`}
-                    className="inline-flex items-center justify-center w-8 h-8 rounded-md text-slate-400 hover:text-blue-700 hover:bg-white dark:hover:text-blue-400 dark:hover:bg-slate-800 shrink-0"
-                  >
-                    <Volume2 className="w-4 h-4" aria-hidden="true" />
-                  </button>
                 </div>
               );
             })}

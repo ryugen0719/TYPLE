@@ -2,9 +2,23 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
-  --font-reading: "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "Plus Jakarta Sans", "Noto Sans JP", "Hiragino Sans", sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif;
+  --font-reading: "Noto Sans JP", "Plus Jakarta Sans", "Hiragino Sans", "Yu Gothic", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-typle-canvas: #F7F8F5;
+  --color-typle-surface: #FFFFFF;
+  --color-typle-subtle: #EEF0EB;
+  --color-typle-ink: #202124;
+  --color-typle-muted: #5F6368;
+  --color-typle-border: #E8EAE6;
+  --color-typle-blue: #245BDB;
+  --color-typle-blue-hover: #1C4BB8;
+  --color-typle-lime: #C7F36B;
+  --color-typle-lime-ink: #1F3506;
+  --color-typle-coral: #FF885E;
+  --color-typle-coral-ink: #B8421B;
 }
 
 @layer base {
@@ -23,6 +37,10 @@
   select:not(:disabled) {
     cursor: pointer;
   }
+}
+
+.font-display {
+  font-family: var(--font-display);
 }
 
 .font-reading {
@@ -45,11 +63,11 @@ input[type="range"].study-slider {
 input[type="range"].study-slider::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 9999px;
-  background: #cbd5e1;
+  background: #E8EAE6;
 }
 
 html.dark input[type="range"].study-slider::-webkit-slider-runnable-track {
-  background: #334155;
+  background: #2A2E35;
 }
 
 input[type="range"].study-slider::-webkit-slider-thumb {
@@ -59,15 +77,15 @@ input[type="range"].study-slider::-webkit-slider-thumb {
   height: 14px;
   width: 14px;
   border-radius: 9999px;
-  background: #1d4ed8;
-  border: 2px solid #ffffff;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
+  background: #245BDB;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 2px rgba(32, 33, 36, 0.2);
   transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 html.dark input[type="range"].study-slider::-webkit-slider-thumb {
-  background: #3b82f6;
-  border-color: #0f172a;
+  background: #5B87F5;
+  border-color: #121417;
 }
 
 input[type="range"].study-slider::-webkit-slider-thumb:hover {
@@ -79,31 +97,31 @@ input[type="range"].study-slider:focus-visible {
 }
 
 input[type="range"].study-slider:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.28);
+  box-shadow: 0 0 0 3px rgba(36, 91, 219, 0.28);
 }
 
 input[type="range"].study-slider::-moz-range-track {
   height: 4px;
   border-radius: 9999px;
-  background: #cbd5e1;
+  background: #E8EAE6;
 }
 
 html.dark input[type="range"].study-slider::-moz-range-track {
-  background: #334155;
+  background: #2A2E35;
 }
 
 input[type="range"].study-slider::-moz-range-thumb {
   height: 16px;
   width: 16px;
   border-radius: 9999px;
-  background: #1d4ed8;
-  border: 2px solid #ffffff;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+  background: #245BDB;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 3px rgba(32, 33, 36, 0.2);
 }
 
 html.dark input[type="range"].study-slider::-moz-range-thumb {
-  background: #3b82f6;
-  border-color: #0f172a;
+  background: #5B87F5;
+  border-color: #121417;
 }
 
 @keyframes typing-shake {

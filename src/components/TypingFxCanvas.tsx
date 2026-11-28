@@ -55,17 +55,17 @@ const MAX_GLOWS = 12;
 const MAX_BEAMS = 8;
 
 const LIGHT_TIER_COLORS: Record<0 | 1 | 2 | 3, { hex: string[]; rgb: string }> = {
-  0: { hex: ['#1d4ed8', '#3b82f6'], rgb: '37, 99, 235' },
-  1: { hex: ['#1d4ed8', '#2563eb', '#60a5fa'], rgb: '29, 78, 216' },
-  2: { hex: ['#4338ca', '#4f46e5', '#818cf8'], rgb: '79, 70, 229' },
-  3: { hex: ['#b45309', '#d97706', '#f59e0b'], rgb: '217, 119, 6' },
+  0: { hex: ['#245BDB', '#4B7BF5'], rgb: '36, 91, 219' },
+  1: { hex: ['#245BDB', '#5B87F5', '#96D62A'], rgb: '36, 91, 219' },
+  2: { hex: ['#7CC41B', '#96D62A', '#C7F36B'], rgb: '124, 196, 27' },
+  3: { hex: ['#FF885E', '#E86335', '#C7F36B'], rgb: '255, 136, 94' },
 };
 
 const DARK_TIER_COLORS: Record<0 | 1 | 2 | 3, { hex: string[]; rgb: string }> = {
-  0: { hex: ['#60a5fa', '#93c5fd'], rgb: '96, 165, 250' },
-  1: { hex: ['#3b82f6', '#60a5fa', '#93c5fd'], rgb: '96, 165, 250' },
-  2: { hex: ['#818cf8', '#a5b4fc', '#c7d2fe'], rgb: '129, 140, 248' },
-  3: { hex: ['#f59e0b', '#fbbf24', '#fcd34d'], rgb: '251, 191, 36' },
+  0: { hex: ['#5B87F5', '#8AB0F8'], rgb: '91, 135, 245' },
+  1: { hex: ['#5B87F5', '#C7F36B', '#8AB0F8'], rgb: '91, 135, 245' },
+  2: { hex: ['#C7F36B', '#D8F896', '#9BE03B'], rgb: '199, 243, 107' },
+  3: { hex: ['#FF885E', '#FFA685', '#C7F36B'], rgb: '255, 136, 94' },
 };
 
 function isDarkModeActive(): boolean {
@@ -442,18 +442,18 @@ export const TypingFxCanvas = forwardRef<TypingFxCanvasHandle>(
           const dark = isDarkModeActive();
           const colorRgb = isPerfect
             ? dark
-              ? '52, 211, 153'
-              : '5, 150, 105'
+              ? '199, 243, 107'
+              : '110, 179, 22'
             : dark
-              ? '96, 165, 250'
-              : '29, 78, 216';
+              ? '91, 135, 245'
+              : '36, 91, 219';
           const needleColors = isPerfect
             ? dark
-              ? ['#34d399', '#6ee7b7', '#10b981']
-              : ['#059669', '#10b981', '#0f766e']
+              ? ['#C7F36B', '#D8F896', '#9EE445']
+              : ['#6EB316', '#8FD129', '#C7F36B']
             : dark
-              ? ['#60a5fa', '#93c5fd']
-              : ['#1d4ed8', '#3b82f6'];
+              ? ['#5B87F5', '#8AB0F8']
+              : ['#245BDB', '#4B7BF5'];
 
           // Crisp horizontal razor beam tracing the card's bottom rail
           spawnBeam({

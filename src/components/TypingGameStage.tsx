@@ -8,6 +8,7 @@ import {
   Flame,
   HelpCircle,
   Keyboard,
+  Layers,
   Pause,
   Play,
   RotateCcw,
@@ -74,6 +75,7 @@ import {
   type TypingOrderMode,
   type TypingProgressStore,
 } from '../utils/typingProgress';
+import { isCardMemoryMiss } from '../utils/ankiSrs';
 import {
   TypingFxCanvas,
   type TypingFxCanvasHandle,
@@ -125,15 +127,11 @@ interface TypingGameStageProps {
   onChangeLessonCursor: (cursor: number) => void;
   onSelectLessonIds: (ids: string[]) => void;
   typingSfx: boolean;
-  typingAutoSpeak: boolean;
   isModalOpen: boolean;
   autoStart?: boolean;
+  reviewDueCount?: number;
+  onSwitchToReview?: () => void;
   onToggleTypingSfx: () => void;
-  onToggleTypingAutoSpeak: () => void;
-  onSwitchToStudy: () => void;
-  onSpeakQuestion: (card: QaCard) => void;
-  onSpeakAnswer: (card: QaCard) => void;
-  onStopAudio: () => void;
   onOpenRange: () => void;
 }
 
@@ -248,15 +246,11 @@ export function TypingGameStage({
   onChangeLessonCursor,
   onSelectLessonIds,
   typingSfx,
-  typingAutoSpeak,
   isModalOpen,
   autoStart = false,
+  reviewDueCount = 0,
+  onSwitchToReview,
   onToggleTypingSfx,
-  onToggleTypingAutoSpeak,
-  onSwitchToStudy,
-  onSpeakQuestion,
-  onSpeakAnswer,
-  onStopAudio,
   onOpenRange,
 }: TypingGameStageProps) {
   const [phase, setPhase] = useState<GamePhase>('ready');
@@ -286,6 +280,8 @@ export function TypingGameStage({
     string | null
   >(null);
   const [requeueScheduledHint, setRequeueScheduledHint] =
+    useState<boolean>(false);
+  const [enrolledReviewHint, setEnrolledReviewHint] =
     useState<boolean>(false);
   const [imeWarning, setImeWarning] = useState<boolean>(false);
   const [missFlashCount, setMissFlashCount] = useState<number>(0);
@@ -513,10 +509,9 @@ export function TypingGameStage({
     if (prevSigRef.current !== cardsSignature) {
       prevSigRef.current = cardsSignature;
       clearAdvanceTimer();
-      onStopAudio();
       setPhase('ready');
     }
-  }, [cardsSignature, clearAdvanceTimer, onStopAudio]);
+  }, [cardsSignature, clearAdvanceTimer]);
 
   useEffect(() => {
     return () => {
@@ -525,7 +520,7 @@ export function TypingGameStage({
   }, [clearAdvanceTimer]);
 
   const loadCardTarget = useCallback(
-    (card: QaCard, nextBlankIdx: number, shouldSpeak: boolean) => {
+    (card: QaCard, nextBlankIdx: number) => {
       setLastAnsweredAliasText(null);
       if (isMultiAnswerTerm(card)) {
         setBlankIndex(0);
@@ -554,23 +549,20 @@ export function TypingGameStage({
       setEchoMode(false);
       setCardTransition('active');
       setRequeueScheduledHint(false);
+      setEnrolledReviewHint(false);
       if (nextBlankIdx === 0) {
         setCardInstanceSeq((seq) => seq + 1);
         cardMissCountRef.current = 0;
         cardHintUsedRef.current = false;
         cardStartTimeRef.current = Date.now();
-        if (shouldSpeak && typingAutoSpeak) {
-          onSpeakQuestion(card);
-        }
       }
     },
-    [difficulty, onSpeakQuestion, typingAutoSpeak]
+    [difficulty]
   );
 
   const finalizeRound = useCallback(
     (finalOutcomes: TypingCardOutcome[], finalScore: number) => {
       clearAdvanceTimer();
-      onStopAudio();
 
       const finalElapsed = Math.max(500, activeElapsedRef.current);
       const finalKps =
@@ -603,6 +595,10 @@ export function TypingGameStage({
         keysPerSec: finalKps,
         maxCombo: maxComboRef.current,
         clearedInRound,
+        totalAttempted: finalOutcomes.length,
+        accuracyPct: roundAccuracyPct,
+        rank: roundRank,
+        rangeSummary,
         newlyMasteredCount: roundNewlyMasteredRef.current,
         memoryLevelUps: roundMemoryLevelUpsRef.current,
         goalJustReached: roundGoalJustReachedRef.current,
@@ -618,12 +614,12 @@ export function TypingGameStage({
         playRoundComplete(summary.isNewBestScore, roundRank);
       }
     },
-    [clearAdvanceTimer, gameRule, onStopAudio, onUpdateProgress, typingSfx]
+    [clearAdvanceTimer, gameRule, onUpdateProgress, rangeSummary, typingSfx]
   );
 
-  // Active gameplay timer (counts elapsed ms + time-attack countdown; freezes when paused)
+  // Active gameplay timer (counts elapsed ms + time-attack countdown; freezes when paused or modal open)
   useEffect(() => {
-    if (phase !== 'playing') return;
+    if (phase !== 'playing' || isModalOpen) return;
     lastTickRef.current = Date.now();
     const id = window.setInterval(() => {
       const now = Date.now();
@@ -643,7 +639,7 @@ export function TypingGameStage({
       }
     }, 100);
     return () => window.clearInterval(id);
-  }, [finalizeRound, gameRule, phase]);
+  }, [finalizeRound, gameRule, isModalOpen, phase]);
 
   const startRoundWithCards = useCallback(
     (
@@ -658,7 +654,6 @@ export function TypingGameStage({
     ) => {
       if (sourceCards.length === 0) return;
       clearAdvanceTimer();
-      onStopAudio();
 
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
@@ -739,13 +734,12 @@ export function TypingGameStage({
       setTimeRemainingMs(TIME_ATTACK_MS);
       lastTickRef.current = Date.now();
       setPhase('playing');
-      loadCardTarget(initialQueue[0].card, 0, true);
+      loadCardTarget(initialQueue[0].card, 0);
     },
     [
       clearAdvanceTimer,
       gameRule,
       loadCardTarget,
-      onStopAudio,
       orderMode,
       safeLessonCursor,
     ]
@@ -831,20 +825,26 @@ export function TypingGameStage({
         onChangeLessonCursor(nextCursor);
       }
 
-      // End-of-Course Mistake Review: collect every missed/hinted/skipped card at the end of the course!
+      // Genuine misses automatically enroll into the dedicated Anki Review Deck (and optionally requeue at end of course if memoryRequeue is on)
       let workingQueue = roundQueueRef.current;
-      if (
-        shouldRequeueCard &&
-        memoryRequeue &&
-        gameRule !== 'time-60' &&
-        !requeuedCardIdsRef.current.has(outcome.card.id)
-      ) {
-        requeuedCardIdsRef.current.add(outcome.card.id);
-        const cloned = [...workingQueue, { card: outcome.card, isRequeue: true }];
-        workingQueue = cloned;
-        roundQueueRef.current = cloned;
-        setRoundQueue(cloned);
-        setRequeueScheduledHint(true);
+      if (shouldRequeueCard) {
+        if (
+          memoryRequeue &&
+          gameRule !== 'time-60' &&
+          !requeuedCardIdsRef.current.has(outcome.card.id)
+        ) {
+          requeuedCardIdsRef.current.add(outcome.card.id);
+          const cloned = [
+            ...workingQueue,
+            { card: outcome.card, isRequeue: true },
+          ];
+          workingQueue = cloned;
+          roundQueueRef.current = cloned;
+          setRoundQueue(cloned);
+          setRequeueScheduledHint(true);
+        } else {
+          setEnrolledReviewHint(true);
+        }
       }
 
       const executeAdvance = () => {
@@ -870,10 +870,10 @@ export function TypingGameStage({
             roundQueueRef.current = nextLoop;
             setRoundQueue(nextLoop);
             setCardIndex(0);
-            loadCardTarget(nextLoop[0].card, 0, true);
+            loadCardTarget(nextLoop[0].card, 0);
           } else {
             setCardIndex(nextIdx);
-            loadCardTarget(queueNow[nextIdx].card, 0, true);
+            loadCardTarget(queueNow[nextIdx].card, 0);
           }
           return;
         }
@@ -884,7 +884,7 @@ export function TypingGameStage({
           const prevWasRegular = !queueNow[cardIndex]?.isRequeue;
           const nextIsReviewBatch = Boolean(queueNow[nextIdx]?.isRequeue);
           setCardIndex(nextIdx);
-          loadCardTarget(queueNow[nextIdx].card, 0, true);
+          loadCardTarget(queueNow[nextIdx].card, 0);
           if (prevWasRegular && nextIsReviewBatch) {
             const reviewBatchCount = queueNow.length - nextIdx;
             triggerFloatingPop(
@@ -941,7 +941,6 @@ export function TypingGameStage({
       return;
     }
 
-    onStopAudio();
     comboRef.current = 0;
     setCombo(0);
     setCardTransition('skipped');
@@ -965,7 +964,6 @@ export function TypingGameStage({
     currentCard,
     currentItem?.isRequeue,
     echoMode,
-    onStopAudio,
     phase,
     scheduleNextCard,
     triggerFloatingPop,
@@ -974,7 +972,6 @@ export function TypingGameStage({
 
   const handlePauseToggle = useCallback(() => {
     if (phase === 'playing') {
-      onStopAudio();
       if (advanceTimerRef.current !== null) {
         window.clearTimeout(advanceTimerRef.current);
         advanceTimerRef.current = null;
@@ -988,7 +985,7 @@ export function TypingGameStage({
         advanceTimerRef.current = window.setTimeout(action, 160);
       }
     }
-  }, [onStopAudio, phase]);
+  }, [phase]);
 
   const handleCharacterKey = useCallback(
     (key: string) => {
@@ -1033,6 +1030,11 @@ export function TypingGameStage({
         scoreRef.current = totalNextScore;
         setScore(totalNextScore);
 
+        const memoryMiss = isCardMemoryMiss({
+          skipped: false,
+          hintUsed: cardHintUsedRef.current,
+          missCount: cardMissCountRef.current,
+        });
         const prevMemLvl = getCardMemoryLevel(
           progressRef.current.cardRecords[currentCard.id]
         );
@@ -1040,18 +1042,24 @@ export function TypingGameStage({
           skipped: false,
           hadMiss: cardMissCountRef.current > 0,
           hintUsed: cardHintUsedRef.current,
+          missCount: cardMissCountRef.current,
         });
+        const forgivenTypoSub =
+          cardMissCountRef.current > 0 && !memoryMiss
+            ? `誤字${cardMissCountRef.current}回（セーフ）`
+            : undefined;
         const baseMemSub =
           nextMemLvl > prevMemLvl
             ? `記憶 Lv.${prevMemLvl} → Lv.${nextMemLvl}`
             : currentItem?.isRequeue
               ? '再出題クリア！'
               : undefined;
-        const popSublabel = matchedAliasText
-          ? baseMemSub
-            ? `別名「${matchedAliasText}」 · ${baseMemSub}`
-            : `別名「${matchedAliasText}」で正解`
-          : baseMemSub;
+        const subParts = [
+          matchedAliasText ? `別名「${matchedAliasText}」` : null,
+          forgivenTypoSub ?? null,
+          baseMemSub ?? null,
+        ].filter(Boolean) as string[];
+        const popSublabel = subParts.length > 0 ? subParts.join(' · ') : undefined;
 
         const rail = getAnswerRailBounds();
         fxRef.current?.emitWordLock(
@@ -1087,13 +1095,11 @@ export function TypingGameStage({
 
         triggerFloatingPop(
           popTitle,
-          isPerfect ? 'emerald' : noHintUsed ? 'amber' : 'blue',
+          isPerfect ? 'emerald' : !memoryMiss ? 'emerald' : noHintUsed ? 'amber' : 'blue',
           popSublabel
         );
 
-        const needsRequeue =
-          !currentItem?.isRequeue &&
-          (cardHintUsedRef.current || cardMissCountRef.current >= 1);
+        const needsRequeue = !currentItem?.isRequeue && memoryMiss;
 
         setCardTransition('cleared');
         scheduleNextCard(
@@ -1270,7 +1276,7 @@ export function TypingGameStage({
           fxRef.current?.emitWordLock(rail.left, rail.right, rail.bottomY, false);
           const remBlanks = currentBlanks.length - (blankIndex + 1);
           triggerFloatingPop('空欄クリア!', 'blue', `残り${remBlanks}つ`);
-          loadCardTarget(currentCard, blankIndex + 1, false);
+          loadCardTarget(currentCard, blankIndex + 1);
         } else {
           completeCard(nextScore, nextCombo);
         }
@@ -1306,7 +1312,7 @@ export function TypingGameStage({
     const seen = new Set<string>();
     const list: QaCard[] = [];
     for (const o of outcomes) {
-      if ((o.skipped || o.hadMiss || o.hintUsed) && !seen.has(o.card.id)) {
+      if (isCardMemoryMiss(o) && !seen.has(o.card.id)) {
         seen.add(o.card.id);
         list.push(o.card);
       }
@@ -1462,9 +1468,6 @@ export function TypingGameStage({
         } else if (k === 's') {
           e.preventDefault();
           onToggleTypingSfx();
-        } else if (k === 'v') {
-          e.preventDefault();
-          onToggleTypingAutoSpeak();
         } else if (k === '0') {
           e.preventDefault();
           onChangeLessonCursor(0);
@@ -1484,23 +1487,25 @@ export function TypingGameStage({
         } else if (k === 'a') {
           e.preventDefault();
           onSelectLessonIds([]);
-        } else if (k === 'w' && weakCardsInScope.length > 0) {
-          e.preventDefault();
-          startRoundWithCards(weakCardsInScope, {
-            ruleOverride: 'count-all',
-            bypassCap: true,
-            orderOverride: 'shuffle',
-            trackChronological: false,
-          });
+        } else if (k === 'w') {
+          if (reviewDueCount > 0 && onSwitchToReview) {
+            e.preventDefault();
+            onSwitchToReview();
+          } else if (weakCardsInScope.length > 0) {
+            e.preventDefault();
+            startRoundWithCards(weakCardsInScope, {
+              ruleOverride: 'count-all',
+              bypassCap: true,
+              orderOverride: 'shuffle',
+              trackChronological: false,
+            });
+          }
         } else if (k === 'l') {
           e.preventDefault();
           onOpenRange();
         } else if (k === 'e') {
           e.preventDefault();
           setShowOptions((prev) => !prev);
-        } else if (k === 'g') {
-          e.preventDefault();
-          onSwitchToStudy();
         }
         return;
       }
@@ -1517,7 +1522,6 @@ export function TypingGameStage({
         } else if (k === 'q' || e.key === 'Backspace') {
           e.preventDefault();
           clearAdvanceTimer();
-          onStopAudio();
           setPhase('ready');
         }
         return;
@@ -1565,12 +1569,6 @@ export function TypingGameStage({
         } else if (e.key === 'ArrowUp' && outcomes.length > 0) {
           e.preventDefault();
           setSelectedReviewIndex((idx) => Math.max(0, idx - 1));
-        } else if ((k === 'v' || k === 'a') && outcomes[selectedReviewIndex]) {
-          e.preventDefault();
-          onSpeakAnswer(outcomes[selectedReviewIndex].card);
-        } else if (k === 'g') {
-          e.preventDefault();
-          onSwitchToStudy();
         }
         return;
       }
@@ -1617,12 +1615,6 @@ export function TypingGameStage({
         return;
       }
 
-      if (e.key === 'Enter' && currentCard) {
-        e.preventDefault();
-        onSpeakQuestion(currentCard);
-        return;
-      }
-
       if (e.key === 'Escape') {
         e.preventDefault();
         handleEscMemorizeOrSkip();
@@ -1653,7 +1645,6 @@ export function TypingGameStage({
     activeSingleCourse,
     cardTransition,
     clearAdvanceTimer,
-    currentCard,
     difficulty,
     eligibleCards.length,
     handleAdvanceHint,
@@ -1675,12 +1666,8 @@ export function TypingGameStage({
     onChangeQuestionFilter,
     onOpenRange,
     onSelectLessonIds,
-    onSpeakAnswer,
-    onSpeakQuestion,
-    onStopAudio,
-    onSwitchToStudy,
+    onSwitchToReview,
     onToggleMemoryRequeue,
-    onToggleTypingAutoSpeak,
     onToggleTypingSfx,
     orderMode,
     outcomes,
@@ -1689,6 +1676,7 @@ export function TypingGameStage({
     questionFilter,
     recommendedNextCourse,
     reviewCards,
+    reviewDueCount,
     selectedReviewIndex,
     startRoundWithCards,
     weakCardsInScope,
@@ -1750,7 +1738,6 @@ export function TypingGameStage({
 
   const handleAbortRound = () => {
     clearAdvanceTimer();
-    onStopAudio();
     setPhase('ready');
   };
 
@@ -1800,61 +1787,69 @@ export function TypingGameStage({
       <section
         aria-label="タイピングゲーム準備"
         data-testid="typing-ready-screen"
-        className="w-full max-w-2xl mx-auto flex flex-col justify-center gap-8 py-4"
+        className="w-full max-w-3xl mx-auto flex flex-col justify-center gap-9 py-4"
       >
-        {/* Zone 1: Focal Course Title + Quiet Progress Line + Primary Start CTA */}
-        <div className="space-y-5">
+        {/* Zone 1: Brand Tagline + Focal Course Title + Quiet Progress Line + Primary Start CTA */}
+        <div className="space-y-6">
           <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              <span data-testid="typing-daily-progress">
-                今日{' '}
-                <strong className="font-mono font-semibold text-slate-800 dark:text-slate-100">
-                  {progress.todayCleared}/{progress.dailyGoal}問
-                </strong>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                data-testid="typle-tagline"
+                className="font-display text-[11px] font-bold tracking-[0.16em] uppercase text-[#245BDB] dark:text-[#8AB0F8]"
+              >
+                TYPE YOUR KNOWLEDGE.
               </span>
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                ·
-              </span>
-              <span data-testid="typing-range-mastery">
-                定着{' '}
-                <strong className="font-mono font-semibold text-slate-800 dark:text-slate-100">
-                  {masteryStats.masteredCount}/{masteryStats.totalCount}問
-                </strong>
-                <span className="font-mono text-slate-400 dark:text-slate-500 ml-1">
-                  ({masteryStats.percent}%)
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#5F6368] dark:text-[#9AA0A6] tabular-nums">
+                <span data-testid="typing-daily-progress">
+                  今日{' '}
+                  <strong className="font-mono font-semibold text-[#202124] dark:text-[#F3F4F2]">
+                    {progress.todayCleared}/{progress.dailyGoal}問
+                  </strong>
                 </span>
-              </span>
-              {completedCoursesCount > 0 && (
-                <>
-                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                    ·
+                <span aria-hidden="true" className="text-[#D1D5CE] dark:text-[#3A3F49]">
+                  ·
+                </span>
+                <span data-testid="typing-range-mastery">
+                  定着{' '}
+                  <strong className="font-mono font-semibold text-[#202124] dark:text-[#F3F4F2]">
+                    {masteryStats.masteredCount}/{masteryStats.totalCount}問
+                  </strong>
+                  <span className="font-mono text-[#5F6368] dark:text-[#9AA0A6] ml-1">
+                    ({masteryStats.percent}%)
                   </span>
-                  <span>
-                    完了{' '}
-                    <strong className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
-                      {completedCoursesCount}/{allCourseBars.length}回
-                    </strong>
-                  </span>
-                </>
-              )}
-              {activeBestScore > 0 && (
-                <>
-                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                    ·
-                  </span>
-                  <span>
-                    ベスト{' '}
-                    <strong className="font-mono font-semibold text-slate-800 dark:text-slate-100">
-                      {activeBestScore.toLocaleString()}pt
-                    </strong>
-                  </span>
-                </>
-              )}
+                </span>
+                {completedCoursesCount > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-[#D1D5CE] dark:text-[#3A3F49]">
+                      ·
+                    </span>
+                    <span>
+                      完了{' '}
+                      <strong className="font-mono font-semibold text-[#3D6E0A] dark:text-[#C7F36B]">
+                        {completedCoursesCount}/{allCourseBars.length}回
+                      </strong>
+                    </span>
+                  </>
+                )}
+                {activeBestScore > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-[#D1D5CE] dark:text-[#3A3F49]">
+                      ·
+                    </span>
+                    <span>
+                      ベスト{' '}
+                      <strong className="font-mono font-semibold text-[#202124] dark:text-[#F3F4F2]">
+                        {activeBestScore.toLocaleString()}pt
+                      </strong>
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
 
             <h1
               data-testid="active-course-caption"
-              className="font-reading text-2xl sm:text-[28px] font-bold text-slate-900 dark:text-slate-100 leading-snug tracking-tight [text-wrap:balance]"
+              className="font-display text-3xl sm:text-4xl font-extrabold text-[#202124] dark:text-[#F3F4F2] leading-[1.2] tracking-[-0.02em] [text-wrap:balance]"
             >
               {activeSingleCourse
                 ? `授業${activeSingleCourse.lessonNumber}：${activeSingleCourse.lessonTitle}`
@@ -1872,7 +1867,7 @@ export function TypingGameStage({
                 data-start="true"
                 data-testid="typing-start-btn"
                 onClick={handleStartDefaultRound}
-                className="inline-flex items-center justify-center gap-2.5 px-7 py-3 min-h-[48px] rounded-lg bg-blue-700 dark:bg-blue-600 text-white text-sm sm:text-base font-bold hover:bg-blue-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-700 dark:focus-visible:ring-offset-slate-950"
+                className="inline-flex items-center justify-center gap-2.5 px-7 py-3 min-h-[50px] rounded-xl bg-[#245BDB] hover:bg-[#1C4BB8] dark:bg-[#5B87F5] dark:hover:bg-[#4875E8] text-white dark:text-[#121417] text-sm sm:text-base font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-offset-[#121417]"
               >
                 <Play className="w-4 h-4 fill-current" aria-hidden="true" />
                 <span>{startLabel}</span>
@@ -1882,20 +1877,33 @@ export function TypingGameStage({
               </button>
             ) : (
               <div className="flex items-center gap-3">
-                <p className="text-sm text-slate-600 dark:text-slate-400">
+                <p className="text-sm text-[#5F6368] dark:text-[#9AA0A6]">
                   条件に合う問題がありません。
                 </p>
                 <button
                   type="button"
                   onClick={() => onChangeQuestionFilter('all')}
-                  className="text-sm font-medium text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap"
+                  className="text-sm font-bold text-[#245BDB] dark:text-[#8AB0F8] hover:underline whitespace-nowrap"
                 >
                   すべて表示
                 </button>
               </div>
             )}
 
-            {weakCardsInScope.length > 0 && (
+            {reviewDueCount > 0 && onSwitchToReview ? (
+              <button
+                type="button"
+                data-testid="typing-open-review-btn"
+                onClick={onSwitchToReview}
+                className="inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[50px] rounded-xl border border-[#FF885E]/50 bg-[#FF885E]/10 text-sm font-bold text-[#B8421B] dark:text-[#FF885E] hover:bg-[#FF885E]/18 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Layers className="w-4 h-4" aria-hidden="true" />
+                <span>復習デッキ（{reviewDueCount}問）</span>
+                <span className="font-mono text-[11px] opacity-75 hidden sm:inline">
+                  W
+                </span>
+              </button>
+            ) : weakCardsInScope.length > 0 ? (
               <button
                 type="button"
                 data-testid="typing-weak-drill-btn"
@@ -1907,15 +1915,15 @@ export function TypingGameStage({
                     trackChronological: false,
                   })
                 }
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-3 min-h-[48px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-3 min-h-[50px] rounded-xl border border-[#E8EAE6] dark:border-[#2A2E35] bg-white dark:bg-[#1A1D22] text-sm font-semibold text-[#202124] dark:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830] transition-colors whitespace-nowrap shrink-0"
               >
-                <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <RotateCcw className="w-4 h-4 text-[#B8421B] dark:text-[#FF885E]" aria-hidden="true" />
                 <span>苦手だけ復習（{weakCardsInScope.length}問）</span>
-                <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 hidden sm:inline">
+                <span className="font-mono text-[11px] text-[#5F6368] dark:text-[#9AA0A6] hidden sm:inline">
                   W
                 </span>
               </button>
-            )}
+            ) : null}
 
             {activeSingleCourse ? (
               <div className="flex items-center gap-1 ml-auto">
@@ -1926,7 +1934,7 @@ export function TypingGameStage({
                     prevCourse && handleSelectSingleCourse(prevCourse.lessonId)
                   }
                   aria-label="前の授業コースへ"
-                  className="inline-flex items-center gap-0.5 px-2.5 py-2 min-h-[40px] rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-0.5 px-2.5 py-2 min-h-[40px] rounded-lg text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830] disabled:opacity-30 transition-colors whitespace-nowrap"
                 >
                   <ChevronLeft className="w-4 h-4" aria-hidden="true" />
                   <span>前の授業</span>
@@ -1938,7 +1946,7 @@ export function TypingGameStage({
                     nextCourse && handleSelectSingleCourse(nextCourse.lessonId)
                   }
                   aria-label="次の授業コースへ"
-                  className="inline-flex items-center gap-0.5 px-2.5 py-2 min-h-[40px] rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-0.5 px-2.5 py-2 min-h-[40px] rounded-lg text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830] disabled:opacity-30 transition-colors whitespace-nowrap"
                 >
                   <span>次の授業</span>
                   <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -1951,7 +1959,7 @@ export function TypingGameStage({
                 onClick={() =>
                   handleSelectSingleCourse(recommendedNextCourse.lessonId)
                 }
-                className="inline-flex items-center gap-1.5 px-2 py-2 min-h-[40px] text-xs sm:text-sm font-medium text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 ml-auto"
+                className="inline-flex items-center gap-1.5 px-2 py-2 min-h-[40px] text-xs sm:text-sm font-semibold text-[#245BDB] dark:text-[#8AB0F8] hover:underline whitespace-nowrap shrink-0 ml-auto"
               >
                 <span>授業{recommendedNextCourse.lessonNumber}から順に始める</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1964,10 +1972,10 @@ export function TypingGameStage({
         {allCourseBars.length > 0 && (
           <div
             data-testid="typing-lesson-bar-chart"
-            className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-3"
+            className="pt-6 border-t border-[#E8EAE6] dark:border-[#2A2E35] space-y-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              <span className="text-xs font-bold text-[#202124] dark:text-[#F3F4F2]">
                 授業コース
               </span>
               <div className="flex items-center gap-3">
@@ -1976,10 +1984,10 @@ export function TypingGameStage({
                   data-testid="course-final-summary-btn"
                   aria-pressed={isFinalSummaryMode}
                   onClick={() => onSelectLessonIds([])}
-                  className={`px-2.5 py-1 min-h-[30px] rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`px-3 py-1 min-h-[30px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                     isFinalSummaryMode
-                      ? 'bg-blue-700 dark:bg-blue-600 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+                      ? 'bg-[#245BDB] dark:bg-[#5B87F5] text-white dark:text-[#121417]'
+                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830]'
                   }`}
                 >
                   最終まとめ（全範囲）
@@ -1988,11 +1996,11 @@ export function TypingGameStage({
                   type="button"
                   data-testid="ready-open-range-btn"
                   onClick={onOpenRange}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-blue-400 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#245BDB] dark:hover:text-[#8AB0F8] transition-colors whitespace-nowrap shrink-0"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>詳細範囲</span>
-                  <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 hidden sm:inline">
+                  <span className="font-mono text-[11px] opacity-70 hidden sm:inline">
                     [L]
                   </span>
                 </button>
@@ -2026,16 +2034,16 @@ export function TypingGameStage({
                     onClick={(e) =>
                       handleCourseBarClick(bar.lessonNumber, e.shiftKey)
                     }
-                    className={`group flex flex-col items-center gap-1.5 rounded-md px-0.5 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500 ${
+                    className={`group flex flex-col items-center gap-1.5 rounded-lg px-0.5 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-[#5B87F5] ${
                       isSelected
-                        ? 'bg-blue-50 dark:bg-blue-950/60 ring-1 ring-blue-500 dark:ring-blue-400'
-                        : 'hover:bg-slate-50 dark:hover:bg-slate-900'
+                        ? 'bg-[#245BDB]/10 dark:bg-[#5B87F5]/16 ring-1 ring-[#245BDB] dark:ring-[#5B87F5]'
+                        : 'hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229]'
                     }`}
                   >
-                    <div className="relative w-full h-10 rounded-[3px] bg-slate-100 dark:bg-slate-800/90 overflow-hidden">
+                    <div className="relative w-full h-11 rounded-[4px] bg-[#E8EAE6] dark:bg-[#2A2E35] overflow-hidden">
                       {bar.touchedPercent > 0 && (
                         <div
-                          className="absolute inset-x-0 bottom-0 h-full bg-blue-400/80 dark:bg-blue-500/75 origin-bottom transition-transform duration-200"
+                          className="absolute inset-x-0 bottom-0 h-full bg-[#245BDB]/45 dark:bg-[#5B87F5]/60 origin-bottom transition-transform duration-200"
                           style={{
                             transform: `scaleY(${Math.max(
                               0.08,
@@ -2046,7 +2054,7 @@ export function TypingGameStage({
                       )}
                       {bar.masteredPercent > 0 && (
                         <div
-                          className="absolute inset-x-0 bottom-0 h-full bg-emerald-600 dark:bg-emerald-500 origin-bottom transition-transform duration-200"
+                          className="absolute inset-x-0 bottom-0 h-full bg-[#94D82D] dark:bg-[#C7F36B] origin-bottom transition-transform duration-200"
                           style={{
                             transform: `scaleY(${Math.max(
                               0.08,
@@ -2058,7 +2066,7 @@ export function TypingGameStage({
                       {isCompleted && (
                         <span
                           aria-hidden="true"
-                          className="absolute inset-x-0 top-1 flex justify-center text-white"
+                          className="absolute inset-x-0 top-1 flex justify-center text-[#1F3506]"
                         >
                           <Check className="w-2.5 h-2.5 stroke-[3]" />
                         </span>
@@ -2067,10 +2075,10 @@ export function TypingGameStage({
                     <span
                       className={`font-mono text-[11px] tabular-nums leading-none ${
                         isSelected
-                          ? 'font-bold text-blue-700 dark:text-blue-300'
+                          ? 'font-bold text-[#245BDB] dark:text-[#8AB0F8]'
                           : isCompleted
-                            ? 'font-bold text-emerald-700 dark:text-emerald-400'
-                            : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-900 dark:group-hover:text-slate-100'
+                            ? 'font-bold text-[#3D6E0A] dark:text-[#C7F36B]'
+                            : 'text-[#5F6368] dark:text-[#9AA0A6] group-hover:text-[#202124] dark:group-hover:text-[#F3F4F2]'
                       }`}
                     >
                       {bar.lessonNumber}
@@ -2083,14 +2091,14 @@ export function TypingGameStage({
         )}
 
         {/* Zone 3: Compact Rule + Difficulty Strip + Collapsible Detailed Options */}
-        <div className="pt-5 border-t border-slate-100 dark:border-slate-800/80 space-y-3.5">
+        <div className="pt-5 border-t border-[#E8EAE6] dark:border-[#2A2E35] space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
               {/* Compact 1-Row Rule Segmented Control */}
               <div
                 role="group"
                 aria-label="出題数・ルール"
-                className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-lg"
+                className="inline-flex items-center gap-1 p-1 bg-[#EEF0EB] dark:bg-[#1A1D22] border border-[#E8EAE6] dark:border-[#2A2E35] rounded-xl"
               >
                 {RULE_OPTIONS.map((opt) => {
                   const active = gameRule === opt.id;
@@ -2101,10 +2109,10 @@ export function TypingGameStage({
                       aria-pressed={active}
                       data-testid={`typing-rule-${opt.id}`}
                       onClick={() => onChangeGameRule(opt.id)}
-                      className={`px-3 py-1.5 min-h-[34px] rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                      className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                         active
-                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                          ? 'bg-white dark:bg-[#262B33] text-[#202124] dark:text-[#F3F4F2] shadow-xs'
+                          : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
                       }`}
                     >
                       {opt.id === 'count-all' && activeSingleCourse
@@ -2119,17 +2127,17 @@ export function TypingGameStage({
               <div
                 role="group"
                 aria-label="難易度（別名出題ルール）"
-                className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-lg"
+                className="inline-flex items-center gap-1 p-1 bg-[#EEF0EB] dark:bg-[#1A1D22] border border-[#E8EAE6] dark:border-[#2A2E35] rounded-xl"
               >
                 <button
                   type="button"
                   aria-pressed={difficulty === 'normal'}
                   data-testid="typing-difficulty-normal"
                   onClick={() => onChangeDifficulty('normal')}
-                  className={`px-3 py-1.5 min-h-[34px] rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                     difficulty === 'normal'
-                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'bg-white dark:bg-[#262B33] text-[#202124] dark:text-[#F3F4F2] shadow-xs'
+                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
                   }`}
                 >
                   普通
@@ -2139,10 +2147,10 @@ export function TypingGameStage({
                   aria-pressed={difficulty === 'high'}
                   data-testid="typing-difficulty-high"
                   onClick={() => onChangeDifficulty('high')}
-                  className={`px-3 py-1.5 min-h-[34px] rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                     difficulty === 'high'
-                      ? 'bg-amber-600 dark:bg-amber-500 text-white dark:text-slate-950 font-bold shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'bg-[#FF885E] text-[#202124] font-bold shadow-xs'
+                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
                   }`}
                 >
                   ハイレベル
@@ -2156,15 +2164,15 @@ export function TypingGameStage({
               data-testid="typing-options-toggle"
               aria-expanded={showOptions}
               onClick={() => setShowOptions((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-md text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-lg text-xs text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229] transition-colors whitespace-nowrap"
             >
               <span>
                 {activeOrderLabel} · {activeFilterLabel}
-                {memoryRequeue ? '' : ' · 最後復習オフ'}
+                {memoryRequeue ? ' · コース最後再出題' : ''}
               </span>
               <ChevronDown
                 className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                  showOptions ? 'rotate-180 text-slate-800 dark:text-slate-100' : ''
+                  showOptions ? 'rotate-180 text-[#202124] dark:text-[#F3F4F2]' : ''
                 }`}
                 aria-hidden="true"
               />
@@ -2174,15 +2182,15 @@ export function TypingGameStage({
           {aliasCardsInScope > 0 && (
             <p
               data-testid="typing-alias-mode-hint"
-              className="text-xs text-slate-500 dark:text-slate-400"
+              className="text-xs text-[#5F6368] dark:text-[#9AA0A6]"
             >
               {difficulty === 'high' ? (
                 <span>
-                  <strong className="font-semibold text-amber-700 dark:text-amber-400">
+                  <strong className="font-bold text-[#B8421B] dark:text-[#FF885E]">
                     ハイレベル
                   </strong>
                   ：別名のある{aliasCardsInScope}問は
-                  <strong className="font-medium text-slate-700 dark:text-slate-200">
+                  <strong className="font-semibold text-[#202124] dark:text-[#F3F4F2]">
                     本名＋別名の両方
                   </strong>
                   を入力（順不同OK · +{HIGH_LEVEL_ALIAS_EXTRA_BONUS}pt）
@@ -2190,7 +2198,7 @@ export function TypingGameStage({
               ) : (
                 <span>
                   別名のある{aliasCardsInScope}問は本名・別名の
-                  <strong className="font-medium text-slate-700 dark:text-slate-200">
+                  <strong className="font-semibold text-[#202124] dark:text-[#F3F4F2]">
                     どちらか
                   </strong>
                   で正解
@@ -2302,7 +2310,7 @@ export function TypingGameStage({
                   <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
                     [M]
                   </span>
-                  <span>最後に間違い復習：</span>
+                  <span>コース最後にも再出題：</span>
                   <strong
                     className={
                       memoryRequeue
@@ -2327,32 +2335,11 @@ export function TypingGameStage({
                   <strong
                     className={
                       typingSfx
-                        ? 'text-blue-700 dark:text-blue-400'
-                        : 'text-slate-400 dark:text-slate-500'
+                        ? 'text-[#245BDB] dark:text-[#8AB0F8]'
+                        : 'text-[#5F6368] dark:text-[#9AA0A6]'
                     }
                   >
                     {typingSfx ? 'オン' : 'オフ'}
-                  </strong>
-                </button>
-
-                <button
-                  type="button"
-                  aria-pressed={typingAutoSpeak}
-                  onClick={onToggleTypingAutoSpeak}
-                  className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors"
-                >
-                  <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
-                    [V]
-                  </span>
-                  <span>自動読上：</span>
-                  <strong
-                    className={
-                      typingAutoSpeak
-                        ? 'text-blue-700 dark:text-blue-400'
-                        : 'text-slate-400 dark:text-slate-500'
-                    }
-                  >
-                    {typingAutoSpeak ? 'オン' : 'オフ'}
                   </strong>
                 </button>
               </div>
@@ -2403,6 +2390,8 @@ export function TypingGameStage({
           progress={progress}
           recordSummary={recordSummary}
           reviewCards={reviewCards}
+          reviewDueCount={reviewDueCount}
+          onOpenReviewDeck={onSwitchToReview}
           selectedReviewIndex={selectedReviewIndex}
           onSelectReviewIndex={setSelectedReviewIndex}
           nextChronologicalRangeLabel={nextChronologicalRangeLabel}
@@ -2417,7 +2406,6 @@ export function TypingGameStage({
           }
           onPlayAgain={handleReplaySameBatch}
           onChangeSetup={() => setPhase('ready')}
-        onSpeakAnswer={onSpeakAnswer}
       />
     );
   }
@@ -2520,24 +2508,29 @@ export function TypingGameStage({
 
   const progressBarColor =
     gameRule === 'time-60' && timeRemainingMs <= 10_000
-      ? 'bg-rose-600 dark:bg-rose-500'
+      ? 'bg-[#FF885E]'
       : comboTier === 3
-        ? 'bg-amber-500 dark:bg-amber-400'
+        ? 'bg-[#FF885E]'
         : comboTier === 2
-          ? 'bg-indigo-600 dark:bg-indigo-400'
-          : 'bg-blue-600 dark:bg-blue-500';
+          ? 'bg-[#94D82D] dark:bg-[#C7F36B]'
+          : 'bg-[#245BDB] dark:bg-[#5B87F5]';
 
   const comboTextColor =
     comboTier === 3
-      ? 'text-amber-600 dark:text-amber-400'
+      ? 'text-[#B8421B] dark:text-[#FF885E]'
       : comboTier === 2
-        ? 'text-indigo-700 dark:text-indigo-400'
+        ? 'text-[#3D6E0A] dark:text-[#C7F36B]'
         : comboTier === 1
-          ? 'text-blue-700 dark:text-blue-400'
-          : 'text-slate-500 dark:text-slate-400';
+          ? 'text-[#245BDB] dark:text-[#8AB0F8]'
+          : 'text-[#5F6368] dark:text-[#9AA0A6]';
 
   const isNoHintBonusActive =
     cardTransition === 'active' && hintLevel === 0 && !cardHintUsedRef.current;
+
+  const learningContextTopics = [
+    ...currentCard.categories,
+    ...currentCard.regions,
+  ].filter(Boolean);
 
   return (
     <>
@@ -2545,19 +2538,19 @@ export function TypingGameStage({
       <article
         aria-label="タイピング出題"
         data-testid="typing-playing-stage"
-        className="relative w-full max-w-5xl mx-auto flex flex-col justify-center gap-6 sm:gap-8"
+        className="relative w-full max-w-3xl mx-auto flex flex-col justify-center gap-7 sm:gap-9"
       >
         {/* Clean Unboxed Telemetry HUD */}
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs sm:text-sm">
-            <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400 tabular-nums">
+            <div className="flex items-center gap-2 text-[#5F6368] dark:text-[#9AA0A6] tabular-nums">
               {gameRule === 'time-60' ? (
                 <span
                   data-testid="typing-timer"
                   className={`font-mono font-bold ${
                     timeRemainingMs <= 10_000
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-slate-900 dark:text-slate-100'
+                      ? 'text-[#B8421B] dark:text-[#FF885E]'
+                      : 'text-[#202124] dark:text-[#F3F4F2]'
                   }`}
                 >
                   残り {(timeRemainingMs / 1000).toFixed(1)}秒
@@ -2565,13 +2558,13 @@ export function TypingGameStage({
               ) : (
                 <span
                   data-testid="typing-progress"
-                  className="font-mono font-bold text-slate-900 dark:text-slate-100"
+                  className="font-mono font-bold text-[#202124] dark:text-[#F3F4F2]"
                 >
                   {cardIndex + 1} / {roundQueue.length}
                 </span>
               )}
-              <span className="text-slate-300 dark:text-slate-700">·</span>
-              <span className="font-medium text-slate-600 dark:text-slate-300">
+              <span className="text-[#D1D5CE] dark:text-[#3A3F49]">·</span>
+              <span className="font-medium text-[#5F6368] dark:text-[#C5C8CE]">
                 {gameRule === 'time-60'
                   ? `${clearedCount}問クリア`
                   : isCloze
@@ -2586,10 +2579,10 @@ export function TypingGameStage({
               </span>
               {difficulty === 'high' && (
                 <>
-                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span className="text-[#D1D5CE] dark:text-[#3A3F49]">·</span>
                   <span
                     data-testid="typing-difficulty-hud"
-                    className="font-bold text-amber-700 dark:text-amber-400"
+                    className="font-bold text-[#B8421B] dark:text-[#FF885E]"
                   >
                     ハイレベル
                   </span>
@@ -2597,10 +2590,10 @@ export function TypingGameStage({
               )}
               {currentItem?.isRequeue && (
                 <>
-                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span className="text-[#D1D5CE] dark:text-[#3A3F49]">·</span>
                   <span
                     data-testid="typing-requeue-indicator"
-                    className="font-bold text-blue-700 dark:text-blue-400"
+                    className="font-bold text-[#245BDB] dark:text-[#8AB0F8]"
                   >
                     コース最終復習（間違いまとめ）
                   </span>
@@ -2608,10 +2601,10 @@ export function TypingGameStage({
               )}
               {currentCard.lessonNumber !== null && (
                 <>
-                  <span className="text-slate-300 dark:text-slate-700 hidden md:inline">
+                  <span className="text-[#D1D5CE] dark:text-[#3A3F49] hidden md:inline">
                     ·
                   </span>
-                  <span className="text-slate-400 dark:text-slate-500 text-xs hidden md:inline">
+                  <span className="text-[#5F6368] dark:text-[#9AA0A6] text-xs hidden md:inline">
                     授業{currentCard.lessonNumber}
                   </span>
                 </>
@@ -2621,14 +2614,14 @@ export function TypingGameStage({
             <div className="flex items-center gap-2.5 sm:gap-3 tabular-nums">
               <span
                 data-testid="typing-score"
-                className="font-mono font-bold text-slate-900 dark:text-slate-100"
+                className="font-mono font-bold text-[#202124] dark:text-[#F3F4F2]"
               >
                 {score.toLocaleString()}
-                <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500 ml-0.5">
+                <span className="text-[11px] font-normal text-[#5F6368] dark:text-[#9AA0A6] ml-0.5">
                   pt
                 </span>
               </span>
-              <span className="text-slate-300 dark:text-slate-700">·</span>
+              <span className="text-[#D1D5CE] dark:text-[#3A3F49]">·</span>
               <span
                 ref={comboRefEl}
                 key={`combo-${combo}`}
@@ -2652,19 +2645,19 @@ export function TypingGameStage({
                   </span>
                 )}
               </span>
-              <span className="text-slate-300 dark:text-slate-700 hidden sm:inline">
+              <span className="text-[#D1D5CE] dark:text-[#3A3F49] hidden sm:inline">
                 ·
               </span>
               <span
                 data-testid="typing-accuracy"
-                className="font-mono text-slate-600 dark:text-slate-400 hidden sm:inline"
+                className="font-mono text-[#5F6368] dark:text-[#9AA0A6] hidden sm:inline"
               >
                 {accuracyPct}%
               </span>
-              <span className="text-slate-300 dark:text-slate-700 hidden md:inline">
+              <span className="text-[#D1D5CE] dark:text-[#3A3F49] hidden md:inline">
                 ·
               </span>
-              <span className="font-mono text-slate-600 dark:text-slate-400 hidden md:inline">
+              <span className="font-mono text-[#5F6368] dark:text-[#9AA0A6] hidden md:inline">
                 {keysPerSec.toFixed(1)}打/秒
               </span>
 
@@ -2678,12 +2671,12 @@ export function TypingGameStage({
                   }}
                   aria-label={typingSfx ? '効果音をオフにする' : '効果音をオンにする'}
                   title="効果音切替 [↓]"
-                  className="inline-flex items-center justify-center w-8 h-8 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229] transition-colors shrink-0"
                 >
                   {typingSfx ? (
                     <Volume2 className="w-4 h-4" aria-hidden="true" />
                   ) : (
-                    <VolumeX className="w-4 h-4 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+                    <VolumeX className="w-4 h-4 opacity-50" aria-hidden="true" />
                   )}
                 </button>
                 <button
@@ -2696,7 +2689,7 @@ export function TypingGameStage({
                   }}
                   aria-label="一時停止"
                   title="一時停止 [↑]"
-                  className="inline-flex items-center justify-center w-8 h-8 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229] transition-colors shrink-0"
                 >
                   <Pause className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -2708,7 +2701,7 @@ export function TypingGameStage({
                     handleAbortRound();
                   }}
                   aria-label="タイピングを終了して準備画面に戻る"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229] transition-colors whitespace-nowrap shrink-0"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>終了</span>
@@ -2735,10 +2728,10 @@ export function TypingGameStage({
                   const done = outcomes[idx];
                   if (done) {
                     const barColor = done.skipped
-                      ? 'bg-slate-300 dark:bg-slate-700'
-                      : done.hadMiss || done.hintUsed
-                        ? 'bg-blue-600 dark:bg-blue-500'
-                        : 'bg-emerald-500 dark:bg-emerald-400';
+                      ? 'bg-[#D1D5CE] dark:bg-[#3A3F49]'
+                      : done.hintUsed || done.missCount >= 3
+                        ? 'bg-[#FF885E]'
+                        : 'bg-[#94D82D] dark:bg-[#C7F36B]';
                     return (
                       <div
                         key={`seg-${item.card.id}-${idx}`}
@@ -2749,14 +2742,14 @@ export function TypingGameStage({
                   if (idx === cardIndex) {
                     const activeFill =
                       cardTransition === 'cleared'
-                        ? 'bg-emerald-500 dark:bg-emerald-400'
+                        ? 'bg-[#94D82D] dark:bg-[#C7F36B]'
                         : cardTransition === 'skipped'
-                          ? 'bg-slate-400 dark:bg-slate-600'
+                          ? 'bg-[#D1D5CE] dark:bg-[#3A3F49]'
                           : progressBarColor;
                     return (
                       <div
                         key={`seg-${item.card.id}-${idx}`}
-                        className="flex-1 h-full rounded-[3px] bg-blue-100/90 dark:bg-blue-950/70 overflow-hidden ring-1 ring-blue-300/80 dark:ring-blue-500/60"
+                        className="flex-1 h-full rounded-[3px] bg-[#245BDB]/15 dark:bg-[#5B87F5]/20 overflow-hidden ring-1 ring-[#245BDB]/60 dark:ring-[#5B87F5]/60"
                       >
                         <div
                           className={`h-full w-full origin-left transition-transform duration-100 ${activeFill}`}
@@ -2775,8 +2768,8 @@ export function TypingGameStage({
                       key={`seg-${item.card.id}-${idx}`}
                       className={`flex-1 h-full rounded-[3px] ${
                         item.isRequeue
-                          ? 'bg-blue-100/60 dark:bg-blue-950/50 border border-dashed border-blue-300 dark:border-blue-700'
-                          : 'bg-slate-200/75 dark:bg-slate-800'
+                          ? 'bg-[#245BDB]/12 dark:bg-[#5B87F5]/18 border border-dashed border-[#245BDB]/50 dark:border-[#5B87F5]/60'
+                          : 'bg-[#E8EAE6] dark:bg-[#2A2E35]'
                       }`}
                     />
                   );
@@ -2789,7 +2782,7 @@ export function TypingGameStage({
                 aria-valuenow={roundProgressPct}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                className="relative flex-1 h-2.5 bg-slate-100 dark:bg-slate-800 rounded-[4px] overflow-hidden"
+                className="relative flex-1 h-2.5 bg-[#E8EAE6] dark:bg-[#2A2E35] rounded-full overflow-hidden"
               >
                 <div
                   aria-hidden="true"
@@ -2801,35 +2794,35 @@ export function TypingGameStage({
                 {/* Crisp quarter-milestone ruler ticks */}
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 left-1/4 w-px bg-white/70 dark:bg-slate-950/60"
+                  className="pointer-events-none absolute inset-y-0 left-1/4 w-px bg-[#F7F8F5]/80 dark:bg-[#121417]/70"
                 />
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-white/70 dark:bg-slate-950/60"
+                  className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-[#F7F8F5]/80 dark:bg-[#121417]/70"
                 />
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 left-3/4 w-px bg-white/70 dark:bg-slate-950/60"
+                  className="pointer-events-none absolute inset-y-0 left-3/4 w-px bg-[#F7F8F5]/80 dark:bg-[#121417]/70"
                 />
               </div>
             )}
-            <span className="font-mono text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums w-9 text-right shrink-0">
+            <span className="font-mono text-[11px] font-medium text-[#5F6368] dark:text-[#9AA0A6] tabular-nums w-9 text-right shrink-0">
               {roundProgressPct}%
             </span>
           </div>
         </div>
 
-        {/* Question Prompt */}
+        {/* Large Centered Question Prompt */}
         <section
           key={`card-${cardInstanceSeq}`}
           className="px-2 sm:px-4 animate-card-enter"
         >
-          <div className="flex items-center justify-between gap-3 mb-2.5">
-            <div className="flex items-center gap-2 text-xs text-slate-400 dark:text-slate-500">
-              <span className="font-bold tracking-widest">
-                問題
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <div className="flex items-center gap-2 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+              <span className="font-display font-bold tracking-[0.12em] uppercase">
+                QUESTION
                 {isCloze && gameRule === 'time-60'
-                  ? ` · 長文穴埋め（${Math.min(blankIndex + 1, currentBlanks.length)}/${currentBlanks.length}）`
+                  ? ` · 穴埋め ${Math.min(blankIndex + 1, currentBlanks.length)}/${currentBlanks.length}`
                   : ''}
               </span>
               <span aria-hidden="true">·</span>
@@ -2837,24 +2830,10 @@ export function TypingGameStage({
                 記憶 Lv.{currentCardMemLvl} {getMemoryLevelLabel(currentCardMemLvl)}
               </span>
             </div>
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onSpeakQuestion(currentCard);
-              }}
-              aria-label="問題を読み上げる"
-              title="問題を読み上げる [Enter]"
-              className="inline-flex items-center gap-1 px-2 h-8 rounded-lg text-slate-400 dark:text-slate-500 hover:text-blue-700 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-xs"
-            >
-              <Volume2 className="w-4 h-4" aria-hidden="true" />
-              <span className="font-mono text-[10px] hidden sm:inline">Enter</span>
-            </button>
           </div>
           <h1
             data-testid="typing-question-text"
-            className="font-reading text-xl sm:text-3xl lg:text-[34px] font-bold text-slate-900 dark:text-slate-100 leading-[1.6] tracking-[0.015em]"
+            className="font-reading text-2xl sm:text-3xl lg:text-[36px] font-bold text-[#202124] dark:text-[#F3F4F2] leading-[1.6] tracking-[0.01em]"
           >
             {currentCard.question}
           </h1>
@@ -2878,10 +2857,10 @@ export function TypingGameStage({
               aria-live="polite"
               className={`pointer-events-none absolute right-2 sm:right-4 -top-5 z-20 inline-flex items-baseline gap-2 whitespace-nowrap animate-float-pop ${
                 floatingPop.tone === 'emerald'
-                  ? 'text-emerald-700 dark:text-emerald-400'
+                  ? 'text-[#3D6E0A] dark:text-[#C7F36B]'
                   : floatingPop.tone === 'amber'
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : 'text-blue-700 dark:text-blue-400'
+                    ? 'text-[#B8421B] dark:text-[#FF885E]'
+                    : 'text-[#245BDB] dark:text-[#8AB0F8]'
               }`}
             >
               <span className="font-mono text-xs sm:text-sm font-bold tracking-wide leading-none">
@@ -3132,6 +3111,13 @@ export function TypingGameStage({
                   {requeueScheduledHint ? (
                     <span className="text-blue-700 dark:text-blue-400 font-medium">
                       コースの最後にまとめて復習します
+                    </span>
+                  ) : enrolledReviewHint ? (
+                    <span
+                      data-testid="typing-enrolled-review-hint"
+                      className="text-amber-700 dark:text-amber-400 font-medium"
+                    >
+                      復習デッキに追加しました
                     </span>
                   ) : (
                     <span />
@@ -3395,6 +3381,13 @@ export function TypingGameStage({
                     <span className="text-blue-700 dark:text-blue-400 font-medium">
                       コースの最後にまとめて復習します
                     </span>
+                  ) : enrolledReviewHint ? (
+                    <span
+                      data-testid="typing-enrolled-review-hint"
+                      className="text-amber-700 dark:text-amber-400 font-medium"
+                    >
+                      復習デッキに追加しました
+                    </span>
                   ) : (
                     <span className="font-mono text-slate-400 dark:text-slate-500 hidden sm:inline">
                       Enter で次へ
@@ -3448,14 +3441,14 @@ export function TypingGameStage({
                     data-testid="typing-revealed-answer"
                     className={`font-reading text-3xl sm:text-[42px] font-bold leading-snug tracking-[0.01em] ${
                       cardTransition === 'cleared'
-                        ? 'text-emerald-800 dark:text-emerald-300'
-                        : 'text-slate-700 dark:text-slate-300'
+                        ? 'text-[#3D6E0A] dark:text-[#C7F36B]'
+                        : 'text-[#5F6368] dark:text-[#9AA0A6]'
                     }`}
                   >
                     {currentCard.answer}
                   </p>
                   {currentCard.reading !== currentCard.answer && (
-                    <p className="text-sm sm:text-base text-slate-500 dark:text-slate-400">
+                    <p className="text-sm sm:text-base text-[#5F6368] dark:text-[#9AA0A6]">
                       {currentCard.reading}
                     </p>
                   )}
@@ -3464,16 +3457,16 @@ export function TypingGameStage({
                     currentCard.aliases.length > 0 && (
                       <p
                         data-testid="typing-revealed-aliases"
-                        className="text-sm text-slate-600 dark:text-slate-300"
+                        className="text-sm text-[#5F6368] dark:text-[#C5C8CE]"
                       >
-                        <span className="font-medium text-slate-400 dark:text-slate-500 mr-1.5">
+                        <span className="font-medium text-[#5F6368] dark:text-[#9AA0A6] mr-1.5">
                           別名：
                         </span>
                         {currentCard.aliases
                           .map((a) => `${a.text}（${a.reading}）`)
                           .join('・')}
                         {lastAnsweredAliasText && (
-                          <span className="ml-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                          <span className="ml-2 text-xs font-bold text-[#3D6E0A] dark:text-[#C7F36B]">
                             「{lastAnsweredAliasText}」で正解
                           </span>
                         )}
@@ -3487,13 +3480,13 @@ export function TypingGameStage({
                       data-testid="typing-hint-answer"
                       className="flex flex-wrap items-baseline gap-x-3 gap-y-1 animate-kanji-bloom"
                     >
-                      <p className="font-reading text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">
+                      <p className="font-reading text-xl sm:text-2xl font-bold text-[#202124] dark:text-[#F3F4F2]">
                         {currentCard.answer}
                       </p>
                       {isNormalAlias &&
                         currentCard.aliases &&
                         currentCard.aliases.length > 0 && (
-                          <span className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                          <span className="text-xs sm:text-sm text-[#5F6368] dark:text-[#9AA0A6]">
                             別名：
                             {currentCard.aliases
                               .map((a) => `${a.text}（${a.reading}）`)
@@ -3508,19 +3501,19 @@ export function TypingGameStage({
                     data-testid="typing-kana-slots"
                     className="font-reading text-3xl sm:text-[38px] font-bold tracking-wider leading-snug break-all min-h-[48px] flex items-center flex-wrap"
                   >
-                    <span className="text-slate-900 dark:text-slate-100">
+                    <span className="text-[#202124] dark:text-[#F3F4F2]">
                       {typedKanaPrefix}
                     </span>
                     {typedKanaLatest && (
                       <span
                         key={`tk-${guide.typedKana.length}`}
-                        className="text-blue-700 dark:text-blue-400 animate-kana-pop"
+                        className="text-[#245BDB] dark:text-[#8AB0F8] animate-kana-pop"
                       >
                         {typedKanaLatest}
                       </span>
                     )}
                     {hintedKanaPrefix && (
-                      <span className="text-slate-400 dark:text-slate-500">
+                      <span className="text-[#9AA0A6] dark:text-[#5F6368]">
                         {hintedKanaPrefix}
                       </span>
                     )}
@@ -3533,7 +3526,7 @@ export function TypingGameStage({
                           (_, slotIdx) => (
                             <span
                               key={slotIdx}
-                              className="inline-block w-4 sm:w-5 h-[2px] rounded-full bg-slate-300 dark:bg-slate-600"
+                              className="inline-block w-4 sm:w-5 h-[2px] rounded-full bg-[#D1D5CE] dark:bg-[#3A3F49]"
                             />
                           )
                         )}
@@ -3547,14 +3540,14 @@ export function TypingGameStage({
               <div
                 ref={answerBoxRef}
                 data-testid="typing-word-bar"
-                className="relative h-[2px] w-full bg-slate-200/90 dark:bg-slate-800 overflow-hidden"
+                className="relative h-[3px] w-full bg-[#E8EAE6] dark:bg-[#2A2E35] rounded-full overflow-hidden"
               >
                 <div
                   className={`h-full w-full origin-left transition-transform duration-100 ${
                     cardTransition === 'cleared'
-                      ? 'bg-emerald-600 dark:bg-emerald-500'
+                      ? 'bg-[#94D82D] dark:bg-[#C7F36B]'
                       : cardTransition === 'skipped'
-                        ? 'bg-slate-400 dark:bg-slate-600'
+                        ? 'bg-[#9AA0A6] dark:bg-[#5F6368]'
                         : progressBarColor
                   }`}
                   style={{
@@ -3570,13 +3563,13 @@ export function TypingGameStage({
                     data-testid="typing-romaji-display"
                     className="font-mono text-lg sm:text-xl tracking-wide flex items-center flex-wrap"
                   >
-                    <span className="font-bold text-blue-700 dark:text-blue-400">
+                    <span className="font-bold text-[#245BDB] dark:text-[#8AB0F8]">
                       {typedRomajiPrefix}
                     </span>
                     {typedRomajiLatest && (
                       <span
                         key={`tr-${guide.typedRomaji.length}`}
-                        className="font-bold text-blue-700 dark:text-blue-400 animate-romaji-pop"
+                        className="font-bold text-[#245BDB] dark:text-[#8AB0F8] animate-romaji-pop"
                       >
                         {typedRomajiLatest}
                       </span>
@@ -3586,55 +3579,93 @@ export function TypingGameStage({
                       aria-hidden="true"
                       className={`inline-block w-[2px] h-5 mx-0.5 animate-caret-breathe ${
                         comboTier === 3
-                          ? 'bg-amber-600 dark:bg-amber-400'
-                          : 'bg-blue-700 dark:bg-blue-400'
+                          ? 'bg-[#FF885E]'
+                          : 'bg-[#245BDB] dark:bg-[#8AB0F8]'
                       }`}
                     />
                     {lastWrongKey && (
                       <span
                         key={lastWrongKey.id}
                         data-testid="typing-wrong-key"
-                        className="text-sm font-bold text-rose-600 dark:text-rose-400 mr-1.5 animate-wrong-key"
+                        className="text-sm font-bold text-[#B8421B] dark:text-[#FF885E] mr-1.5 animate-wrong-key"
                       >
                         ✗{lastWrongKey.key}
                       </span>
                     )}
                     {remainingRomajiGuide ? (
-                      <span className="text-slate-400 dark:text-slate-500">
+                      <span className="text-[#9AA0A6] dark:text-[#5F6368]">
                         {remainingRomajiGuide}
                       </span>
                     ) : !guide.typedRomaji ? (
-                      <span className="text-xs sm:text-sm font-sans text-slate-400 dark:text-slate-500 ml-1.5">
+                      <span className="text-xs sm:text-sm font-sans text-[#9AA0A6] dark:text-[#6B7280] ml-1.5">
                         ローマ字で入力
                       </span>
                     ) : null}
                   </div>
-                  <span className="font-mono text-xs text-slate-400 dark:text-slate-500 tabular-nums whitespace-nowrap shrink-0">
+                  <span className="font-mono text-xs text-[#5F6368] dark:text-[#9AA0A6] tabular-nums whitespace-nowrap shrink-0">
                     {guide.completedKanaCount} / {guide.totalKanaCount}文字
                   </span>
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-4 min-h-[30px] text-xs">
                   {requeueScheduledHint ? (
-                    <span className="text-blue-700 dark:text-blue-400 font-medium">
+                    <span className="text-[#245BDB] dark:text-[#8AB0F8] font-semibold">
                       コースの最後にまとめて復習します
                     </span>
+                  ) : enrolledReviewHint ? (
+                    <span
+                      data-testid="typing-enrolled-review-hint"
+                      className="text-[#B8421B] dark:text-[#FF885E] font-semibold"
+                    >
+                      復習デッキに追加しました
+                    </span>
                   ) : (
-                    <span className="font-mono text-slate-400 dark:text-slate-500 hidden sm:inline">
+                    <span className="font-mono text-[#5F6368] dark:text-[#9AA0A6] hidden sm:inline">
                       Enter で次へ
                     </span>
                   )}
                   {cardTransition === 'cleared' ? (
-                    <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400">
+                    <span className="inline-flex items-center gap-1 font-bold text-[#3D6E0A] dark:text-[#C7F36B]">
                       <Check className="w-3.5 h-3.5" aria-hidden="true" />
                       正解
                     </span>
                   ) : (
-                    <span className="font-bold text-slate-500 dark:text-slate-400">
+                    <span className="font-bold text-[#5F6368] dark:text-[#9AA0A6]">
                       パス
                     </span>
                   )}
                 </div>
+              )}
+            </div>
+          )}
+
+          {/* Concise Post-Answer Learning Context Note */}
+          {cardTransition !== 'active' && (
+            <div
+              data-testid="typing-learning-note"
+              className="mt-4 pt-3 border-t border-[#E8EAE6] dark:border-[#2A2E35] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-[#5F6368] dark:text-[#9AA0A6] animate-card-enter"
+            >
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                <span className="font-semibold text-[#202124] dark:text-[#F3F4F2]">
+                  {currentCard.lessonNumber !== null
+                    ? `授業${currentCard.lessonNumber}：${currentCard.lessonTitle}`
+                    : currentCard.lessonTitle}
+                </span>
+                {learningContextTopics.length > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-[#D1D5CE] dark:text-[#3A3F49]">
+                      ·
+                    </span>
+                    <span className="truncate">
+                      {learningContextTopics.slice(0, 3).join(' · ')}
+                    </span>
+                  </>
+                )}
+              </div>
+              {currentCard.importance !== '標準' && (
+                <span className="font-mono text-[11px] font-bold text-[#245BDB] dark:text-[#8AB0F8] shrink-0">
+                  {currentCard.importance}
+                </span>
               )}
             </div>
           )}
@@ -3644,10 +3675,10 @@ export function TypingGameStage({
         {imeWarning && (
           <div
             role="status"
-            className="mx-2 sm:mx-4 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300 border-b border-amber-300 dark:border-amber-700/70 pb-2"
+            className="mx-2 sm:mx-4 flex items-center gap-2 text-xs text-[#B8421B] dark:text-[#FF885E] border-b border-[#FF885E]/40 pb-2"
           >
             <Keyboard
-              className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-400"
+              className="w-4 h-4 shrink-0"
               aria-hidden="true"
             />
             <span>
@@ -3668,21 +3699,21 @@ export function TypingGameStage({
                 e.currentTarget.blur();
                 handleAdvanceHint();
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 -ml-2.5 min-h-[40px] rounded-md text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-35 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 -ml-2.5 min-h-[40px] rounded-lg text-xs sm:text-sm font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229] hover:text-[#202124] dark:hover:text-[#F3F4F2] disabled:opacity-35 transition-colors whitespace-nowrap shrink-0"
             >
               <HelpCircle
-                className="w-4 h-4 text-blue-700 dark:text-blue-400"
+                className="w-4 h-4 text-[#245BDB] dark:text-[#8AB0F8]"
                 aria-hidden="true"
               />
               <span>{hintButtonLabel}</span>
-              <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 ml-1 hidden sm:inline">
+              <span className="font-mono text-[11px] opacity-70 ml-1 hidden sm:inline">
                 Tab / Space
               </span>
             </button>
             {isNoHintBonusActive && (
               <span
                 data-testid="typing-no-hint-bonus-cue"
-                className="hidden sm:inline font-mono text-[11px] font-medium text-amber-700 dark:text-amber-400 whitespace-nowrap"
+                className="hidden sm:inline font-mono text-[11px] font-semibold text-[#3D6E0A] dark:text-[#C7F36B] whitespace-nowrap"
               >
                 ノーヒント高得点 +
                 {isHighLevelAlias
@@ -3702,11 +3733,11 @@ export function TypingGameStage({
               e.currentTarget.blur();
               handleEscMemorizeOrSkip();
             }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 -mr-2.5 min-h-[40px] rounded-md text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-35 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 -mr-2.5 min-h-[40px] rounded-lg text-xs sm:text-sm font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229] hover:text-[#202124] dark:hover:text-[#F3F4F2] disabled:opacity-35 transition-colors whitespace-nowrap shrink-0"
           >
             <SkipForward className="w-4 h-4" aria-hidden="true" />
             <span>{echoMode ? 'パスして次へ' : '見て打って覚える'}</span>
-            <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 ml-1 hidden sm:inline">
+            <span className="font-mono text-[11px] opacity-70 ml-1 hidden sm:inline">
               Esc
             </span>
           </button>
@@ -3719,14 +3750,14 @@ export function TypingGameStage({
             aria-modal="true"
             aria-label="一時停止中"
             data-testid="typing-pause-modal"
-            className="fixed inset-0 z-30 flex items-center justify-center bg-slate-900/30 dark:bg-black/65 px-4"
+            className="fixed inset-0 z-30 flex items-center justify-center bg-[#202124]/30 dark:bg-black/65 px-4"
           >
-            <div className="w-full max-w-sm rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg p-6 space-y-5">
+            <div className="w-full max-w-sm rounded-xl bg-white dark:bg-[#1A1D22] border border-[#E8EAE6] dark:border-[#2A2E35] shadow-lg p-6 space-y-5">
               <div className="space-y-1">
-                <h2 className="font-reading text-lg font-bold text-slate-900 dark:text-slate-100">
+                <h2 className="font-display text-lg font-bold text-[#202124] dark:text-[#F3F4F2]">
                   一時停止中
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] tabular-nums">
                   スコア {score.toLocaleString()} pt · 正確率 {accuracyPct}% · 最大{' '}
                   {maxCombo}コンボ
                 </p>
@@ -3736,7 +3767,7 @@ export function TypingGameStage({
                   type="button"
                   data-testid="typing-resume-btn"
                   onClick={handlePauseToggle}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg bg-blue-700 dark:bg-blue-600 text-white text-sm font-bold hover:bg-blue-800 dark:hover:bg-blue-500 transition-colors"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#245BDB] hover:bg-[#1C4BB8] dark:bg-[#5B87F5] dark:hover:bg-[#4875E8] text-white dark:text-[#121417] text-sm font-bold transition-colors"
                 >
                   <Play className="w-4 h-4 fill-current" aria-hidden="true" />
                   <span>再開する</span>
@@ -3745,21 +3776,21 @@ export function TypingGameStage({
                 <button
                   type="button"
                   onClick={handleReplaySameBatch}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl border border-[#E8EAE6] dark:border-[#2A2E35] bg-white dark:bg-[#121417] text-sm font-medium text-[#202124] dark:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830] transition-colors"
                 >
                   <RotateCcw className="w-4 h-4" aria-hidden="true" />
                   <span>最初からやり直す</span>
-                  <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
+                  <span className="font-mono text-[11px] text-[#5F6368] dark:text-[#9AA0A6]">
                     R
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={handleAbortRound}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[38px] rounded-lg text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[38px] rounded-xl text-sm font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830] transition-colors"
                 >
                   <span>準備画面に戻る</span>
-                  <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
+                  <span className="font-mono text-[11px] opacity-70">
                     Q
                   </span>
                 </button>

@@ -2,28 +2,13 @@ export type ImportanceLevel = '最重要' | '重要' | '標準';
 
 export type MasteryStatus = 'unstudied' | 'mastered' | 'review';
 
-export type ActiveTab = 'study' | 'list' | 'lessons';
-
-export type AppMode = 'study' | 'typing';
+export type AppMode = 'typing' | 'review' | 'progress' | 'rankings';
 
 export type QuestionType = 'term' | 'cloze';
 
 export type TypingQuestionFilter = 'all' | 'term' | 'cloze';
 
 export type TypingDifficulty = 'normal' | 'high';
-
-export type SpeechEngine = 'gemini' | 'aivis' | 'browser';
-
-export type GeminiVoiceName = 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir';
-
-export type PlaybackMode = 'qa-pause' | 'qa-direct' | 'question-only';
-
-export type PlaybackPhase =
-  | 'idle'
-  | 'reading-question'
-  | 'thinking-pause'
-  | 'reading-answer'
-  | 'next-pause';
 
 export type ClozeSegment =
   | { kind: 'text'; text: string }
@@ -79,28 +64,7 @@ export interface FilterState {
   searchQuery: string;
 }
 
-export interface AivisSpeakerStyle {
-  id: number;
-  speakerName: string;
-  styleName: string;
-  label: string;
-}
-
 export interface AudioSettings {
-  engine: SpeechEngine;
-  geminiVoice: GeminiVoiceName;
-  rate: number; // 0.7 - 2.0
-  thinkingPauseSec: number; // 0.5 - 8.0
-  nextCardPauseSec: number; // 0.5 - 5.0
-  mode: PlaybackMode;
-  voiceURI: string;
-  aivisUrl: string;
-  aivisSpeakerId: number | null;
-  loop: boolean;
-  shuffle: boolean;
-  alwaysShowAnswer: boolean;
-  naturalSpeechCleanup: boolean;
   typingSfx: boolean;
   typingSfxVolume: number; // 0.2 - 1.0
-  typingAutoSpeak: boolean;
 }

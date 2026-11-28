@@ -1,19 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight,
-  ChevronLeft,
-  ChevronRight,
-  Eye,
-  Keyboard,
-  Loader2,
-  Moon,
-  Pause,
-  Play,
   RotateCcw,
   SlidersHorizontal,
-  Square,
-  Sun,
-  Volume2,
 } from 'lucide-react';
 import type {
   AppMode,
@@ -27,14 +15,9 @@ import { parseAnkiTsv } from './utils/tsvParser';
 import {
   buildLessonSummaries,
   filterCards,
-  formatCardCounter,
   formatSelectedLessonsSummary,
-  getNextCardIndex,
-  getPrevCardIndex,
-  shuffleCards,
   sortCardsChronologically,
 } from './utils/studyEngine';
-import { DEFAULT_AIVIS_URL } from './utils/aivisSpeech';
 import {
   createDefaultTypingProgress,
   loadTypingProgress,
@@ -54,10 +37,12 @@ import {
   saveAppSession,
   type PersistedAppSession,
 } from './utils/appPersistence';
-import { getCircledNumber } from './utils/multiAnswer';
+import { getAnkiReviewBuckets } from './utils/ankiSrs';
 import { setSfxMasterVolume } from './utils/typingSfx';
-import { useSpeechReader } from './hooks/useSpeechReader';
+import { AnkiReviewStage } from './components/AnkiReviewStage';
+import { LearningProgressStage } from './components/LearningProgressStage';
 import { RangePickerModal } from './components/RangePickerModal';
+import { RankingsStage } from './components/RankingsStage';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { TypingGameStage } from './components/TypingGameStage';
 
@@ -83,22 +68,8 @@ function loadInitialTheme(): ThemeMode {
 }
 
 const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
-  engine: 'gemini',
-  geminiVoice: 'Kore',
-  rate: 1.0,
-  thinkingPauseSec: 2.5,
-  nextCardPauseSec: 1.5,
-  mode: 'qa-pause',
-  voiceURI: '',
-  aivisUrl: DEFAULT_AIVIS_URL,
-  aivisSpeakerId: null,
-  loop: false,
-  shuffle: false,
-  alwaysShowAnswer: true,
-  naturalSpeechCleanup: true,
   typingSfx: true,
   typingSfxVolume: 0.85,
-  typingAutoSpeak: false,
 };
 
 const DEFAULT_FILTER: FilterState = {
@@ -112,9 +83,18 @@ function loadStoredSettings(): AudioSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_AUDIO_SETTINGS;
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
     if (parsed && typeof parsed === 'object') {
-      return { ...DEFAULT_AUDIO_SETTINGS, ...parsed };
+      const typingSfx =
+        typeof parsed.typingSfx === 'boolean'
+          ? parsed.typingSfx
+          : DEFAULT_AUDIO_SETTINGS.typingSfx;
+      const typingSfxVolume =
+        typeof parsed.typingSfxVolume === 'number' &&
+        Number.isFinite(parsed.typingSfxVolume)
+          ? Math.min(1.0, Math.max(0.2, parsed.typingSfxVolume))
+          : DEFAULT_AUDIO_SETTINGS.typingSfxVolume;
+      return { typingSfx, typingSfxVolume };
     }
   } catch {
     // Ignore storage read errors
@@ -135,7 +115,7 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('autostart') === '1';
   });
 
-  // Lifted persistent learning progress & full session state (auto-saved on every action)
+  // Persistent learning progress & full session state (auto-saved on every action)
   const [progress, setProgress] = useState<TypingProgressStore>(() =>
     loadTypingProgress()
   );
@@ -151,13 +131,6 @@ export default function App() {
   }));
   const [settings, setSettings] = useState<AudioSettings>(() =>
     loadStoredSettings()
-  );
-  const [shuffleSeed, setShuffleSeed] = useState<number>(2026);
-  const [currentIndex, setCurrentIndex] = useState<number>(
-    () => session.studyCardIndex
-  );
-  const [isAnswerRevealed, setIsAnswerRevealed] = useState<boolean>(
-    () => loadStoredSettings().alwaysShowAnswer
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocus, setSettingsFocus] = useState<'audio' | 'range'>('audio');
@@ -208,7 +181,6 @@ export default function App() {
           selectedLessonIds: latest.selectedLessonIds,
           importance: latest.importance,
         }));
-        setCurrentIndex(latest.studyCardIndex);
       } else if (e.key === THEME_STORAGE_KEY) {
         if (e.newValue === 'dark' || e.newValue === 'light') {
           setTheme(e.newValue);
@@ -274,74 +246,33 @@ export default function App() {
     }
   }, [filter.selectedLessonIds, lessons, updateSession]);
 
-  const filteredCards = useMemo(() => {
-    const matched = filterCards(allCards, filter, {});
-    return settings.shuffle ? shuffleCards(matched, shuffleSeed) : matched;
-  }, [allCards, filter, settings.shuffle, shuffleSeed]);
+  const filteredCards = useMemo(
+    () => filterCards(allCards, filter, {}),
+    [allCards, filter]
+  );
 
-  const safeIndex =
-    filteredCards.length === 0
-      ? 0
-      : Math.min(currentIndex, filteredCards.length - 1);
-
-  const currentCard = filteredCards[safeIndex] ?? null;
-
-  useEffect(() => {
-    if (!loading && filteredCards.length > 0 && safeIndex !== currentIndex) {
-      setCurrentIndex(safeIndex);
-    }
-  }, [safeIndex, currentIndex, loading, filteredCards.length]);
-
-  // Persist Study Mode card position cleanly
-  useEffect(() => {
-    if (loading || filteredCards.length === 0) return;
-    if (session.studyCardIndex !== safeIndex) {
-      updateSession((prev) => ({ ...prev, studyCardIndex: safeIndex }));
-    }
-  }, [filteredCards.length, loading, safeIndex, session.studyCardIndex, updateSession]);
-
-  const reader = useSpeechReader({
-    cards: filteredCards,
-    currentIndex: safeIndex,
-    settings,
-    onSelectIndex: (idx) => setCurrentIndex(idx),
-    onRevealAnswer: (revealed) => setIsAnswerRevealed(revealed),
-    onAutoSelectAivisSpeaker: (speakerId) => {
-      setSettings((prev) =>
-        prev.aivisSpeakerId === speakerId
-          ? prev
-          : { ...prev, aivisSpeakerId: speakerId }
-      );
-    },
-  });
+  const reviewDueCount = useMemo(
+    () => getAnkiReviewBuckets(allCards, progress).dueNow.length,
+    [allCards, progress]
+  );
 
   const handleUpdateSettings = useCallback((patch: Partial<AudioSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      if (typeof patch.alwaysShowAnswer === 'boolean') {
-        setIsAnswerRevealed(patch.alwaysShowAnswer);
-      }
-      return next;
-    });
+    setSettings((prev) => ({ ...prev, ...patch }));
   }, []);
 
   const handleUpdateFilter = useCallback(
     (patch: Partial<FilterState>) => {
-      reader.stop();
       setFilter((prev) => {
         const next = { ...prev, ...patch };
         updateSession((s) => ({
           ...s,
           selectedLessonIds: next.selectedLessonIds,
           importance: next.importance,
-          studyCardIndex: 0,
         }));
         return next;
       });
-      setCurrentIndex(0);
-      setIsAnswerRevealed(settings.alwaysShowAnswer);
     },
-    [reader, settings.alwaysShowAnswer, updateSession]
+    [updateSession]
   );
 
   const handleSelectLessonIds = useCallback(
@@ -352,36 +283,16 @@ export default function App() {
   );
 
   const handleResetFilters = useCallback(() => {
-    reader.stop();
     setFilter(DEFAULT_FILTER);
     updateSession((s) => ({
       ...s,
       selectedLessonIds: [],
       importance: 'all',
-      studyCardIndex: 0,
     }));
-    setCurrentIndex(0);
-    setIsAnswerRevealed(settings.alwaysShowAnswer);
-  }, [reader, settings.alwaysShowAnswer, updateSession]);
-
-  const handleStepCard = useCallback(
-    (direction: 'prev' | 'next') => {
-      reader.stop();
-      const nextIdx =
-        direction === 'next'
-          ? getNextCardIndex(safeIndex, filteredCards.length, settings.loop)
-          : getPrevCardIndex(safeIndex, filteredCards.length, settings.loop);
-      if (nextIdx !== null) {
-        setCurrentIndex(nextIdx);
-        setIsAnswerRevealed(settings.alwaysShowAnswer);
-      }
-    },
-    [filteredCards.length, reader, safeIndex, settings.alwaysShowAnswer, settings.loop]
-  );
+  }, [updateSession]);
 
   const handleImportTsv = useCallback(
     (fileName: string, content: string) => {
-      reader.stop();
       const parsed = parseAnkiTsv(content);
       if (parsed.cards.length === 0) {
         setNotice('読み込める一問一答が見つかりませんでした。');
@@ -396,28 +307,22 @@ export default function App() {
         ...s,
         selectedLessonIds: [],
         importance: 'all',
-        studyCardIndex: 0,
       }));
-      setCurrentIndex(0);
-      setIsAnswerRevealed(settings.alwaysShowAnswer);
       setNotice(`${fileName} から ${sorted.length}問を読み込みました`);
     },
-    [reader, settings.alwaysShowAnswer, updateSession]
+    [updateSession]
   );
 
   const handleRestoreDefaultDeck = useCallback(() => {
-    reader.stop();
     setFilter(DEFAULT_FILTER);
     updateSession((s) => ({
       ...s,
       selectedLessonIds: [],
       importance: 'all',
-      studyCardIndex: 0,
     }));
-    setCurrentIndex(0);
     void loadDefaultDeck();
     setNotice('標準教材へ戻しました');
-  }, [loadDefaultDeck, reader, updateSession]);
+  }, [loadDefaultDeck, updateSession]);
 
   // JSON Backup Export / Restore / Reset
   const handleExportProgressBackup = useCallback(() => {
@@ -429,7 +334,7 @@ export default function App() {
       const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       const a = document.createElement('a');
       a.href = url;
-      a.download = `kiku-history-progress-${dateStr}.json`;
+      a.download = `typle-progress-${dateStr}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -452,7 +357,6 @@ export default function App() {
           selectedLessonIds: result.session.selectedLessonIds,
           importance: result.session.importance,
         }));
-        setCurrentIndex(result.session.studyCardIndex);
         setNotice(
           `進捗を復元しました（${result.restoredCardsCount}問の学習記録を統合）`
         );
@@ -477,7 +381,6 @@ export default function App() {
     setSession(freshSession);
     saveAppSession(freshSession);
     setFilter(DEFAULT_FILTER);
-    setCurrentIndex(0);
     setNotice('学習記録を初期化しました');
   }, [session.appMode, updateProgress]);
 
@@ -495,10 +398,9 @@ export default function App() {
   const handleSwitchMode = useCallback(
     (nextMode: AppMode) => {
       if (nextMode === appMode) return;
-      reader.stop();
       updateSession((prev) => ({ ...prev, appMode: nextMode }));
     },
-    [appMode, reader, updateSession]
+    [appMode, updateSession]
   );
 
   // Typing preferences persisted per session & scope
@@ -563,7 +465,7 @@ export default function App() {
 
   const isAnyModalOpen = settingsOpen || rangePickerOpen;
 
-  // Global mode, range & theme shortcuts (Alt+1 Typing [Main], Alt+2 Voice Q&A [Sub], Alt+L Range, Alt+D Theme)
+  // Global mode, range & theme shortcuts (Alt+1 Typing, Alt+2 Review, Alt+3 Progress, Alt+4 Rankings, Alt+L Range, Alt+D Theme)
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -576,7 +478,17 @@ export default function App() {
         e.preventDefault();
         setSettingsOpen(false);
         setRangePickerOpen(false);
-        handleSwitchMode('study');
+        handleSwitchMode('review');
+      } else if (e.key === '3') {
+        e.preventDefault();
+        setSettingsOpen(false);
+        setRangePickerOpen(false);
+        handleSwitchMode('progress');
+      } else if (e.key === '4') {
+        e.preventDefault();
+        setSettingsOpen(false);
+        setRangePickerOpen(false);
+        handleSwitchMode('rankings');
       } else if (e.key.toLowerCase() === 'l') {
         e.preventDefault();
         openRangePicker();
@@ -589,309 +501,232 @@ export default function App() {
     return () => window.removeEventListener('keydown', onGlobalKey);
   }, [handleSwitchMode, handleToggleTheme, openRangePicker]);
 
-  // Keyboard navigation (Study Mode — 100% mouse-free)
-  useEffect(() => {
-    if (isAnyModalOpen || appMode !== 'study') return;
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.altKey || e.ctrlKey || e.metaKey) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-
-      const k = e.key.toLowerCase();
-      if (e.key === 'ArrowRight' || k === 'j') {
-        e.preventDefault();
-        handleStepCard('next');
-      } else if (e.key === 'ArrowLeft' || k === 'k') {
-        e.preventDefault();
-        handleStepCard('prev');
-      } else if (e.code === 'Space') {
-        e.preventDefault();
-        if (!isAnswerRevealed && !reader.isPlaying) {
-          setIsAnswerRevealed(true);
-        } else if (reader.isPlaying) {
-          reader.togglePause();
-        } else if (filteredCards.length > 0) {
-          reader.startContinuous(safeIndex);
-        }
-      } else if (k === 'r' && currentCard) {
-        e.preventDefault();
-        reader.speakQuestion(currentCard);
-      } else if (k === 'a' && currentCard) {
-        e.preventDefault();
-        setIsAnswerRevealed(true);
-        reader.speakAnswer(currentCard);
-      } else if (k === 's' && reader.isPlaying) {
-        e.preventDefault();
-        reader.stop();
-      } else if (k === 'h') {
-        e.preventDefault();
-        handleUpdateSettings({ alwaysShowAnswer: !settings.alwaysShowAnswer });
-      } else if (k === 'l') {
-        e.preventDefault();
-        openRangePicker();
-      } else if (k === 't') {
-        e.preventDefault();
-        handleSwitchMode('typing');
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    appMode,
-    currentCard,
-    filteredCards.length,
-    handleStepCard,
-    handleSwitchMode,
-    handleUpdateSettings,
-    isAnswerRevealed,
-    isAnyModalOpen,
-    openRangePicker,
-    reader,
-    safeIndex,
-    settings.alwaysShowAnswer,
-  ]);
-
-  const numberedLessons = useMemo(
-    () =>
-      lessons.filter(
-        (l): l is (typeof lessons)[number] & { lessonNumber: number } =>
-          l.lessonNumber !== null
-      ),
-    [lessons]
-  );
-
-  const activeSingleCourse = useMemo(() => {
-    if (filter.selectedLessonIds.length !== 1) return null;
-    return (
-      numberedLessons.find(
-        (l) => l.lessonId === filter.selectedLessonIds[0]
-      ) ?? null
-    );
-  }, [filter.selectedLessonIds, numberedLessons]);
-
-  const nextStudyCourse = useMemo(() => {
-    if (!activeSingleCourse) return null;
-    const idx = numberedLessons.findIndex(
-      (l) => l.lessonId === activeSingleCourse.lessonId
-    );
-    return idx >= 0 && idx + 1 < numberedLessons.length
-      ? numberedLessons[idx + 1]
-      : null;
-  }, [activeSingleCourse, numberedLessons]);
-
-  const canPrev =
-    getPrevCardIndex(safeIndex, filteredCards.length, settings.loop) !== null;
-  const canNext =
-    getNextCardIndex(safeIndex, filteredCards.length, settings.loop) !== null;
-
-  const isReadingQuestion = reader.phase === 'reading-question';
-  const isThinkingPause = reader.phase === 'thinking-pause';
-  const isReadingAnswer = reader.phase === 'reading-answer';
-  const isNextPause = reader.phase === 'next-pause';
-
   const rangeSummary = formatSelectedLessonsSummary(
     filter.selectedLessonIds,
     lessons
   );
 
-  const activeError =
-    settings.engine === 'gemini'
-      ? reader.ttsError
-      : settings.engine === 'aivis'
-        ? reader.aivisError
-        : null;
-
-  const isStudyMultiAnswer =
-    currentCard !== null &&
-    currentCard.questionType === 'term' &&
-    Array.isArray(currentCard.answerParts) &&
-    currentCard.answerParts.length >= 2;
-
   return (
-    <div className="min-h-dvh w-full flex flex-col bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-150">
-      {/* Quiet full-width top bar */}
-      <header className="w-full px-4 sm:px-10 h-12 border-b border-slate-100 dark:border-slate-800/90 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          {/* Mode Switch: Typing (Main) & Voice Q&A (Sub) */}
-          <div
-            role="tablist"
-            aria-label="モード切替"
-            className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-900 rounded-md shrink-0"
-          >
+    <div className="min-h-dvh w-full flex flex-col bg-[#F7F8F5] text-[#202124] dark:bg-[#121417] dark:text-[#F3F4F2] transition-colors duration-150">
+      {/* TYPLE 3-Zone Minimal Top Navigation Bar */}
+      <header className="w-full border-b border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5]/95 dark:bg-[#121417]/95 backdrop-blur-xs sticky top-0 z-30 shrink-0">
+        <div className="w-full max-w-5xl mx-auto px-5 sm:px-8 h-13 sm:h-14 flex items-center justify-between sm:grid sm:grid-cols-[1fr_auto_1fr] gap-4 sm:gap-8">
+          {/* Zone 1: Single-Element Brand Wordmark */}
+          <div className="flex items-center justify-self-start">
             <button
               type="button"
-              role="tab"
-              aria-selected={appMode === 'typing'}
-              data-testid="mode-typing"
+              data-testid="brand-wordmark"
               onClick={() => handleSwitchMode('typing')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[28px] rounded text-xs transition-colors whitespace-nowrap shrink-0 ${
-                appMode === 'typing'
-                  ? 'bg-white text-slate-900 font-semibold shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                  : 'text-slate-600 font-medium hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-              }`}
+              className="font-display text-lg sm:text-xl font-extrabold tracking-[-0.04em] text-[#202124] dark:text-[#F3F4F2] hover:opacity-75 transition-opacity whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-[#5B87F5] rounded"
             >
-              <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>タイピング</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={appMode === 'study'}
-              data-testid="mode-study"
-              onClick={() => handleSwitchMode('study')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[28px] rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                appMode === 'study'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-              }`}
-            >
-              <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>音声読み上げ</span>
+              TYPLE
             </button>
           </div>
 
-          {appMode === 'study' && (
-            <span
-              data-testid="card-counter"
-              className="font-mono text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0"
+          {/* Zone 2 (Tablet/Desktop >= 640px): Optically Centered 4-Tab Navigation */}
+          <nav
+            role="tablist"
+            aria-label="メインナビゲーション"
+            className="hidden sm:flex items-stretch justify-self-center h-full gap-6 md:gap-8"
+          >
+            {(
+              [
+                { id: 'typing', label: 'タイピング', testId: 'mode-typing' },
+                {
+                  id: 'review',
+                  label: '復習',
+                  badge: reviewDueCount > 0 ? reviewDueCount : undefined,
+                  testId: 'mode-review',
+                },
+                { id: 'progress', label: '進捗', testId: 'mode-progress' },
+                { id: 'rankings', label: 'ランキング', testId: 'mode-rankings' },
+              ] as const
+            ).map((item) => {
+              const active = appMode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={item.testId}
+                  onClick={() => handleSwitchMode(item.id)}
+                  className={`relative inline-flex items-center gap-1.5 h-full px-1 text-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-[#5B87F5] rounded-xs ${
+                    active
+                      ? 'font-bold text-[#245BDB] dark:text-[#5B87F5]'
+                      : 'font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {'badge' in item && item.badge !== undefined && (
+                    <span
+                      data-testid="nav-review-due-count"
+                      className="font-mono text-[11px] font-bold text-[#B8421B] dark:text-[#FF885E] tabular-nums"
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[2px] bg-[#245BDB] dark:bg-[#5B87F5]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Single Clean Utility Action */}
+          <div className="flex items-center justify-self-end">
+            <button
+              type="button"
+              data-testid="settings-trigger"
+              aria-expanded={settingsOpen}
+              onClick={() => openSettingsAt('audio')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold text-[#5F6368] hover:text-[#202124] hover:bg-[#EEF0EB] dark:text-[#9AA0A6] dark:hover:text-[#F3F4F2] dark:hover:bg-[#1A1D22] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-[#5B87F5]"
             >
-              {formatCardCounter(safeIndex, filteredCards.length)}
-            </span>
-          )}
-          {appMode === 'study' && reader.phase !== 'idle' && (
-            <span
-              data-testid="playback-phase"
-              className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 dark:text-blue-400 truncate"
-            >
-              {reader.isSynthesizing ? (
-                <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" aria-hidden="true" />
-              ) : (
-                <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span>
-                {reader.isPaused
-                  ? '一時停止中'
-                  : reader.isSynthesizing
-                    ? '音声準備中...'
-                    : isReadingQuestion
-                      ? '問題を読上中'
-                      : isThinkingPause
-                        ? `答えまで ${reader.pauseRemainingSec.toFixed(1)}秒`
-                        : isReadingAnswer
-                          ? '答えを読上中'
-                          : '次の問題へ'}
-              </span>
-            </span>
-          )}
+              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>設定</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button
-            type="button"
-            data-testid="range-trigger"
-            onClick={openRangePicker}
-            className={`px-2.5 py-1.5 min-h-[34px] rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500 ${
-              filter.selectedLessonIds.length > 0 || filter.importance !== 'all'
-                ? 'text-blue-700 bg-blue-50 hover:bg-blue-100/80 dark:text-blue-300 dark:bg-blue-950/60 dark:hover:bg-blue-900/60'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-slate-100 dark:hover:bg-slate-800/80'
-            }`}
-          >
-            範囲：{rangeSummary}
-          </button>
-
-          <button
-            type="button"
-            data-testid="theme-toggle"
-            aria-label={theme === 'dark' ? 'ライトモードに切替' : 'ダークモードに切替'}
-            title={theme === 'dark' ? 'ライトモードに切替 (Alt+D)' : 'ダークモードに切替 (Alt+D)'}
-            onClick={handleToggleTheme}
-            className="inline-flex items-center justify-center w-8 h-8 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-amber-300 dark:hover:bg-slate-800/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500"
-          >
-            {theme === 'dark' ? (
-              <Sun className="w-4 h-4" aria-hidden="true" />
-            ) : (
-              <Moon className="w-4 h-4" aria-hidden="true" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            aria-expanded={settingsOpen}
-            onClick={() => openSettingsAt('audio')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-slate-100 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>設定</span>
-          </button>
-        </div>
+        {/* Mobile Secondary Nav Bar (< 640px): Even 4-column tabs with flush active indicator */}
+        <nav
+          aria-label="モバイルナビゲーション"
+          className="sm:hidden w-full px-3 h-10 border-t border-[#E8EAE6]/80 dark:border-[#2A2E35]/80 grid grid-cols-4"
+        >
+          {(
+            [
+              { id: 'typing', label: 'タイピング', testId: 'mobile-mode-typing' },
+              {
+                id: 'review',
+                label: '復習',
+                badge: reviewDueCount > 0 ? reviewDueCount : undefined,
+                testId: 'mobile-mode-review',
+              },
+              { id: 'progress', label: '進捗', testId: 'mobile-mode-progress' },
+              { id: 'rankings', label: 'ランキング', testId: 'mobile-mode-rankings' },
+            ] as const
+          ).map((item) => {
+            const active = appMode === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={item.testId}
+                onClick={() => handleSwitchMode(item.id)}
+                className={`relative inline-flex items-center justify-center gap-1 h-full text-xs transition-colors whitespace-nowrap ${
+                  active
+                    ? 'font-bold text-[#245BDB] dark:text-[#5B87F5]'
+                    : 'font-medium text-[#5F6368] dark:text-[#9AA0A6]'
+                }`}
+              >
+                <span>{item.label}</span>
+                {'badge' in item && item.badge !== undefined && (
+                  <span className="font-mono text-[10px] font-bold text-[#B8421B] dark:text-[#FF885E] tabular-nums">
+                    {item.badge}
+                  </span>
+                )}
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-3 bottom-0 h-[2px] bg-[#245BDB] dark:bg-[#5B87F5]"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
-      {/* Transient Notice / Error Line */}
-      {(notice || activeError) && (
+      {/* Transient Notice Line */}
+      {notice && (
         <div
-          role={activeError ? 'alert' : 'status'}
-          className={`w-full px-5 sm:px-10 py-2 text-xs flex items-center justify-between gap-3 border-b ${
-            activeError
-              ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/60 dark:border-amber-900/70 dark:text-amber-200'
-              : 'bg-blue-50 border-blue-200 text-blue-900 dark:bg-blue-950/60 dark:border-blue-900/70 dark:text-blue-200'
-          }`}
+          role="status"
+          className="w-full px-5 sm:px-10 py-2 text-xs flex items-center justify-between gap-3 border-b bg-[#245BDB]/8 border-[#245BDB]/20 text-[#245BDB] dark:text-[#8AB0F8]"
         >
-          <span>{activeError ?? notice}</span>
+          <span>{notice}</span>
           <button
             type="button"
-            onClick={() => {
-              setNotice(null);
-              reader.clearTtsError();
-            }}
-            className="font-medium hover:underline shrink-0"
+            onClick={() => setNotice(null)}
+            className="font-semibold hover:underline shrink-0"
           >
             閉じる
           </button>
         </div>
       )}
 
-      {/* Full-Viewport Question & Answer Stage */}
-      <main className="flex-1 w-full px-6 sm:px-12 lg:px-20 py-6 sm:py-10 flex flex-col justify-center">
+      {/* Full-Viewport Stage */}
+      <main className="flex-1 w-full px-5 sm:px-10 lg:px-16 py-6 sm:py-10 flex flex-col justify-center">
         {loading ? (
-          <div className="w-full max-w-5xl mx-auto text-center py-12">
-            <p className="text-base text-slate-500 dark:text-slate-400">読み込み中...</p>
+          <div className="w-full max-w-4xl mx-auto text-center py-12">
+            <p className="text-base text-[#5F6368] dark:text-[#9AA0A6]">読み込み中...</p>
           </div>
         ) : loadError ? (
-          <div className="w-full max-w-5xl mx-auto text-center space-y-4 py-12">
-            <p className="text-base text-slate-700 dark:text-slate-300">{loadError}</p>
+          <div className="w-full max-w-4xl mx-auto text-center space-y-4 py-12">
+            <p className="text-base text-[#5F6368] dark:text-[#9AA0A6]">{loadError}</p>
             <button
               type="button"
               onClick={() => void loadDefaultDeck()}
-              className="px-4 py-2 min-h-[40px] rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+              className="px-5 py-2.5 min-h-[42px] rounded-xl bg-[#245BDB] text-white text-sm font-bold hover:bg-[#1C4BB8]"
             >
               再読み込み
             </button>
           </div>
-        ) : !currentCard ? (
-          <div className="w-full max-w-5xl mx-auto text-center space-y-4 py-12">
-            <p className="font-reading text-xl font-bold text-slate-900 dark:text-slate-100">
+        ) : appMode === 'review' && allCards.length > 0 ? (
+          <AnkiReviewStage
+            allCards={allCards}
+            scopedCards={filteredCards}
+            hasCustomRange={
+              filter.selectedLessonIds.length > 0 || filter.importance !== 'all'
+            }
+            rangeSummary={rangeSummary}
+            progress={progress}
+            onUpdateProgress={updateProgress}
+            difficulty={session.typingDifficulty}
+            typingSfx={settings.typingSfx}
+            isModalOpen={isAnyModalOpen}
+            onSwitchToTyping={() => handleSwitchMode('typing')}
+          />
+        ) : appMode === 'progress' && allCards.length > 0 ? (
+          <LearningProgressStage
+            allCards={allCards}
+            lessons={lessons}
+            progress={progress}
+            onStartLesson={(lessonId) => {
+              handleSelectLessonIds([lessonId]);
+              if (session.typingRule !== 'time-60') {
+                handleChangeTypingRule('count-all');
+              }
+              handleSwitchMode('typing');
+            }}
+            onStartAllRange={() => {
+              handleSwitchMode('typing');
+            }}
+            onSwitchToReview={() => handleSwitchMode('review')}
+          />
+        ) : appMode === 'rankings' ? (
+          <RankingsStage
+            progress={progress}
+            onStartTyping={() => handleSwitchMode('typing')}
+          />
+        ) : filteredCards.length === 0 ? (
+          <div className="w-full max-w-4xl mx-auto text-center space-y-4 py-12">
+            <p className="font-display text-xl font-bold text-[#202124] dark:text-[#F3F4F2]">
               該当する問題がありません
             </p>
             <button
               type="button"
               onClick={handleResetFilters}
-              className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-[42px] rounded-xl bg-[#245BDB] text-white text-sm font-bold hover:bg-[#1C4BB8]"
             >
               <RotateCcw className="w-4 h-4" aria-hidden="true" />
               <span>範囲指定を解除</span>
             </button>
           </div>
-        ) : appMode === 'typing' ? (
+        ) : (
           <TypingGameStage
             allCards={allCards}
             cards={filteredCards}
@@ -914,274 +749,17 @@ export default function App() {
             onChangeLessonCursor={handleChangeLessonCursor}
             onSelectLessonIds={handleSelectLessonIds}
             typingSfx={settings.typingSfx}
-            typingAutoSpeak={settings.typingAutoSpeak}
             isModalOpen={isAnyModalOpen}
             autoStart={autoStartTyping}
+            reviewDueCount={reviewDueCount}
+            onSwitchToReview={() => handleSwitchMode('review')}
             onToggleTypingSfx={() =>
               handleUpdateSettings({ typingSfx: !settings.typingSfx })
             }
-            onToggleTypingAutoSpeak={() =>
-              handleUpdateSettings({ typingAutoSpeak: !settings.typingAutoSpeak })
-            }
-            onSwitchToStudy={() => handleSwitchMode('study')}
-            onSpeakQuestion={(card) => reader.speakQuestion(card)}
-            onSpeakAnswer={(card) => reader.speakAnswer(card)}
-            onStopAudio={reader.stop}
             onOpenRange={openRangePicker}
           />
-        ) : (
-          <article
-            aria-label="一問一答"
-            className="w-full max-w-6xl mx-auto flex flex-col justify-center gap-6 sm:gap-10"
-          >
-            {/* Question */}
-            <section
-              className={`rounded-xl px-4 py-4 sm:px-7 sm:py-6 transition-colors duration-200 ${
-                isReadingQuestion
-                  ? 'bg-blue-50/80 dark:bg-blue-950/40'
-                  : 'bg-transparent'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-3 mb-3 sm:mb-4">
-                <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-400 dark:text-slate-500">
-                  <span className="font-bold tracking-widest">問題</span>
-                  {currentCard.lessonNumber !== null && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-slate-500 dark:text-slate-400 font-medium">
-                        授業{currentCard.lessonNumber} {currentCard.lessonTitle}
-                      </span>
-                    </>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => reader.speakQuestion(currentCard)}
-                  aria-label="問題を読み上げる"
-                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-slate-400 hover:text-blue-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-blue-400 dark:hover:bg-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500"
-                >
-                  <Volume2 className="w-5 h-5" aria-hidden="true" />
-                </button>
-              </div>
-              <h1
-                data-testid="question-text"
-                className="font-reading text-2xl sm:text-4xl lg:text-[42px] font-bold text-slate-900 dark:text-slate-100 leading-[1.6] tracking-[0.015em]"
-              >
-                {currentCard.question}
-              </h1>
-            </section>
-
-            {/* Full-Width Hairline Divider / Thinking Pause Progress */}
-            <div className="h-[3px] w-full bg-slate-100 dark:bg-slate-800/90 rounded-full overflow-hidden">
-              {(isThinkingPause || isNextPause) && (
-                <div
-                  aria-hidden="true"
-                  className={`h-full origin-left transition-transform duration-75 ${
-                    isThinkingPause
-                      ? 'bg-blue-600 dark:bg-blue-500'
-                      : 'bg-slate-400 dark:bg-slate-500'
-                  }`}
-                  style={{
-                    transform: `scaleX(${Math.max(0.02, reader.pauseProgress)})`,
-                  }}
-                />
-              )}
-            </div>
-
-            {/* Answer */}
-            <section
-              className={`rounded-xl px-4 py-4 sm:px-7 sm:py-6 transition-colors duration-200 ${
-                isReadingAnswer
-                  ? 'bg-blue-50/80 dark:bg-blue-950/45'
-                  : 'bg-slate-50/80 dark:bg-slate-900/70'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-3 mb-3 sm:mb-4">
-                <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-400 dark:text-slate-500">
-                  <span className="font-bold tracking-widest">答え</span>
-                  {isStudyMultiAnswer && currentCard.answerParts && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-blue-700 dark:text-blue-400 font-medium">
-                        複数回答（{currentCard.answerParts.length}つ）
-                      </span>
-                    </>
-                  )}
-                </div>
-                {isAnswerRevealed && (
-                  <button
-                    type="button"
-                    onClick={() => reader.speakAnswer(currentCard)}
-                    aria-label="答えを読み上げる"
-                    className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-slate-400 hover:text-blue-700 hover:bg-white dark:text-slate-400 dark:hover:text-blue-400 dark:hover:bg-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500"
-                  >
-                    <Volume2 className="w-5 h-5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-
-              {isAnswerRevealed ? (
-                isStudyMultiAnswer && currentCard.answerParts ? (
-                  <div className="space-y-2">
-                    <div
-                      data-testid="answer-text"
-                      className="flex flex-wrap items-baseline gap-x-6 gap-y-2"
-                    >
-                      {currentCard.answerParts.map((part, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-baseline gap-1.5 font-reading text-2xl sm:text-4xl lg:text-[38px] font-bold text-blue-950 dark:text-blue-100 leading-[1.5]"
-                        >
-                          <span className="font-mono text-lg sm:text-xl text-blue-700 dark:text-blue-400">
-                            {getCircledNumber(idx)}
-                          </span>
-                          <span>{part.text}</span>
-                        </span>
-                      ))}
-                    </div>
-                    <p
-                      data-testid="answer-reading"
-                      className="text-sm sm:text-base font-medium text-slate-500 dark:text-slate-400"
-                    >
-                      {currentCard.answerParts
-                        .map((part, idx) => `${getCircledNumber(idx)}${part.reading}`)
-                        .join('　')}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <p
-                      data-testid="answer-text"
-                      className="font-reading text-2xl sm:text-4xl lg:text-[40px] font-bold text-blue-950 dark:text-blue-100 leading-[1.55] tracking-[0.015em]"
-                    >
-                      {currentCard.answer}
-                    </p>
-                    {currentCard.questionType === 'term' &&
-                      currentCard.reading &&
-                      currentCard.reading !== currentCard.answer && (
-                        <p
-                          data-testid="answer-reading"
-                          className="text-sm sm:text-base font-medium text-slate-500 dark:text-slate-400"
-                        >
-                          {currentCard.reading}
-                        </p>
-                      )}
-                    {currentCard.aliases && currentCard.aliases.length > 0 && (
-                      <p
-                        data-testid="study-answer-aliases"
-                        className="text-sm sm:text-base font-medium text-blue-700 dark:text-blue-400 pt-1"
-                      >
-                        別名：
-                        {currentCard.aliases
-                          .map((a) => `${a.text}（${a.reading}）`)
-                          .join(' / ')}
-                      </p>
-                    )}
-                  </div>
-                )
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setIsAnswerRevealed(true)}
-                  className="w-full min-h-[72px] rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-400 dark:hover:border-blue-500 hover:bg-blue-50/30 dark:hover:bg-blue-950/30 transition-colors flex items-center justify-center gap-2 px-4 py-4 text-sm sm:text-base font-medium text-slate-600 dark:text-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500"
-                >
-                  <Eye className="w-5 h-5 text-blue-700 dark:text-blue-400" aria-hidden="true" />
-                  <span>答えを表示</span>
-                </button>
-              )}
-            </section>
-          </article>
         )}
       </main>
-
-      {/* Quiet Bottom Transport Bar (Study Mode only) */}
-      {appMode === 'study' && (
-        <footer className="w-full px-5 sm:px-10 py-3.5 border-t border-slate-100 dark:border-slate-800/90 bg-white dark:bg-slate-950 shrink-0">
-          <div className="w-full max-w-6xl mx-auto flex items-center justify-between gap-3">
-            <button
-              type="button"
-              disabled={!canPrev}
-              onClick={() => handleStepCard('prev')}
-              className="inline-flex items-center justify-center gap-1 px-4 py-2 min-h-[42px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500"
-            >
-              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-              <span>前へ</span>
-            </button>
-
-            <div className="flex items-center gap-2">
-              {!reader.isPlaying ? (
-                <button
-                  type="button"
-                  disabled={filteredCards.length === 0}
-                  onClick={() => reader.startContinuous(safeIndex)}
-                  className="inline-flex items-center justify-center gap-2 px-6 py-2 min-h-[42px] rounded-lg bg-blue-700 dark:bg-blue-600 text-white text-sm font-medium hover:bg-blue-800 dark:hover:bg-blue-500 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-700 dark:focus-visible:ring-offset-slate-950"
-                >
-                  <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                  <span>再生</span>
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={reader.togglePause}
-                    className="inline-flex items-center justify-center gap-1.5 px-5 py-2 min-h-[42px] rounded-lg bg-blue-700 dark:bg-blue-600 text-white text-sm font-medium hover:bg-blue-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-700 dark:focus-visible:ring-offset-slate-950"
-                  >
-                    {reader.isPaused ? (
-                      <>
-                        <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                        <span>再開</span>
-                      </>
-                    ) : (
-                      <>
-                        <Pause className="w-4 h-4" aria-hidden="true" />
-                        <span>一時停止</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={reader.stop}
-                    aria-label="再生を停止"
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[42px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500"
-                  >
-                    <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                    <span>停止</span>
-                  </button>
-                </>
-              )}
-            </div>
-
-            {!canNext && activeSingleCourse ? (
-              <button
-                type="button"
-                onClick={() =>
-                  handleSelectLessonIds(
-                    nextStudyCourse ? [nextStudyCourse.lessonId] : []
-                  )
-                }
-                className="inline-flex items-center justify-center gap-1 px-4 py-2 min-h-[42px] rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-sm font-bold text-blue-800 dark:text-blue-200 hover:bg-blue-100/80 dark:hover:bg-blue-900/60 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500"
-              >
-                <span>
-                  {nextStudyCourse
-                    ? `授業${nextStudyCourse.lessonNumber}へ`
-                    : '全範囲へ'}
-                </span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!canNext}
-                onClick={() => handleStepCard('next')}
-                className="inline-flex items-center justify-center gap-1 px-4 py-2 min-h-[42px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 dark:focus-visible:ring-blue-500"
-              >
-                <span>次へ</span>
-                <ChevronRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        </footer>
-      )}
 
       {/* Visual Course & Range Picker Modal */}
       <RangePickerModal
@@ -1210,22 +788,10 @@ export default function App() {
         onUpdateFilter={handleUpdateFilter}
         onResetFilters={handleResetFilters}
         lessons={lessons}
-        voices={reader.voices}
-        speechSupported={reader.speechSupported}
-        ttsError={reader.ttsError}
-        aivisSpeakers={reader.aivisSpeakers}
-        aivisStatus={reader.aivisStatus}
-        aivisError={reader.aivisError}
-        onConnectAivis={(urlOverride) => void reader.connectAivis(urlOverride)}
         filteredCount={filteredCards.length}
         totalCount={allCards.length}
         deckLabel={deckLabel}
         isCustomDeck={isCustomDeck}
-        onReshuffle={() => {
-          reader.stop();
-          setShuffleSeed((s) => s + 1);
-          setCurrentIndex(0);
-        }}
         onImportTsv={handleImportTsv}
         onRestoreDefaultDeck={handleRestoreDefaultDeck}
         totalClearedCount={progress.totalCleared}

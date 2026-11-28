@@ -22,6 +22,30 @@ export interface CardTypingRecord {
   memoryLevel?: CardMemoryLevel;
   /** Epoch ms when the card is next due for spaced review */
   nextReviewAt?: number;
+  /** Anki-style SRS state */
+  srsState?: 'new' | 'learning' | 'review' | 'relearning';
+  /** SM-2 ease factor (default 2.5, min 1.3, max 3.0) */
+  easeFactor?: number;
+  /** Current scheduled review interval in days */
+  intervalDays?: number;
+  /** Learning step index (0 = needs recall, 1+ = graduated) */
+  learningStep?: number;
+  /** Count of genuine memory lapses (skipped, hint used, or >=3 typos) */
+  lapses?: number;
+}
+
+export interface TypingRunRecord {
+  id: string;
+  playedAt: number;
+  rule: TypingGameRule;
+  rangeSummary: string;
+  score: number;
+  rank: TypingRank;
+  clearedCount: number;
+  totalAttempted: number;
+  accuracyPct: number;
+  keysPerSec: number;
+  maxCombo: number;
 }
 
 export interface TypingProgressStore {
@@ -38,6 +62,8 @@ export interface TypingProgressStore {
   bestKeysPerSec: number;
   bestMaxCombo: number;
   cardRecords: Record<string, CardTypingRecord>;
+  /** Local completed round history for the TYPLE Rankings board (capped at 50) */
+  recentRuns?: TypingRunRecord[];
 }
 
 export interface CardRoundResult {
@@ -295,42 +321,63 @@ export function getMemoryLevelLabel(level: CardMemoryLevel): string {
   }
 }
 
+/**
+ * 1–2 single-key typos without hints are forgiven as minor slips, not memory failure.
+ * 3+ typos, hint usage, or skipping counts as a genuine memory miss.
+ */
+const FORGIVEN_MAX_TYPOS = 2;
+
+function isGenuineMemoryMiss(
+  outcome: Pick<CardRoundResult, 'skipped' | 'hadMiss' | 'hintUsed'> & {
+    missCount?: number;
+  }
+): boolean {
+  if (outcome.skipped || outcome.hintUsed) return true;
+  if (typeof outcome.missCount === 'number') {
+    return outcome.missCount > FORGIVEN_MAX_TYPOS;
+  }
+  return false;
+}
+
 export function computeNextMemoryLevel(
   prevLevel: CardMemoryLevel,
-  outcome: Pick<CardRoundResult, 'skipped' | 'hadMiss' | 'hintUsed'>
+  outcome: Pick<CardRoundResult, 'skipped' | 'hadMiss' | 'hintUsed'> & {
+    missCount?: number;
+  }
 ): CardMemoryLevel {
   if (outcome.skipped) {
     return Math.max(0, prevLevel - 1) as CardMemoryLevel;
   }
-  if (!outcome.hadMiss && !outcome.hintUsed) {
-    // Clean recall advances memory level (+1, jumping straight to 2 on first clean recall if desired? +1 feels steady & rewarding!)
+  if (!isGenuineMemoryMiss(outcome)) {
+    // Recalled without hints (0–2 minor typos forgiven!) -> advance memory level cleanly
     return Math.min(4, prevLevel + 1) as CardMemoryLevel;
   }
-  if (!outcome.hintUsed && outcome.hadMiss) {
-    // Recalled from memory with minor typo -> still moves 0->1, holds higher levels
-    return prevLevel === 0 ? 1 : prevLevel;
-  }
-  // Used hint or peeked -> moves 0->1 (exposure), gently drops 3/4 by 1 so it returns sooner
+  // Used hint or 3+ mistypes -> needs Anki review; keep at Lv.1 or step down higher levels gently
   if (prevLevel === 0) return 1;
-  if (prevLevel >= 3) return (prevLevel - 1) as CardMemoryLevel;
+  if (prevLevel >= 2) return (prevLevel - 1) as CardMemoryLevel;
   return prevLevel;
 }
 
 export function isCardMastered(record?: CardTypingRecord): boolean {
   if (!record) return false;
+  if (record.srsState === 'relearning') return false;
   return getCardMemoryLevel(record) >= 2 && record.clears > record.skips;
 }
 
 export function isCardWeak(record?: CardTypingRecord): boolean {
   if (!record) return false;
-  return record.skips > 0 || (record.misses >= 2 && record.perfectClears === 0);
+  if (record.srsState === 'relearning') return true;
+  if ((record.lapses ?? 0) > 0 && getCardMemoryLevel(record) < 2) return true;
+  return record.skips > 0 || (record.misses >= 3 && record.perfectClears === 0);
 }
 
 export function isCardDueForReview(
   record: CardTypingRecord | undefined,
   nowMs: number = Date.now()
 ): boolean {
-  if (!record || typeof record.nextReviewAt !== 'number') return false;
+  if (!record) return false;
+  if (record.srsState === 'relearning') return true;
+  if (typeof record.nextReviewAt !== 'number') return false;
   const level = getCardMemoryLevel(record);
   return level >= 1 && record.nextReviewAt <= nowMs;
 }
@@ -514,20 +561,45 @@ export function recordRoundToProgress(
     const prevLevel = getCardMemoryLevel(prev);
     const nextLevel = computeNextMemoryLevel(prevLevel, outcome);
 
+    const memoryMiss = isGenuineMemoryMiss(outcome);
+    const prevEase = prev?.easeFactor ?? 2.5;
+    const prevInterval = prev?.intervalDays ?? 0;
+    const nextIntervalDays = memoryMiss
+      ? 0
+      : nextLevel >= 2
+        ? Math.max(1, prevInterval === 0 ? 1 : Math.round(prevInterval * prevEase))
+        : 0;
+    const nextReviewAt = memoryMiss
+      ? nowMs
+      : nextIntervalDays > 0
+        ? nowMs + nextIntervalDays * 24 * 60 * 60 * 1000
+        : nowMs + REVIEW_INTERVAL_MS[nextLevel];
+
     const updated: CardTypingRecord = {
       clears: (prev?.clears ?? 0) + (outcome.skipped ? 0 : 1),
       perfectClears:
         (prev?.perfectClears ?? 0) +
-        (!outcome.skipped && !outcome.hadMiss && !outcome.hintUsed ? 1 : 0),
+        (!outcome.skipped && !memoryMiss ? 1 : 0),
       misses: (prev?.misses ?? 0) + outcome.missCount,
       skips: outcome.skipped
         ? (prev?.skips ?? 0) + 1
-        : !outcome.hadMiss && !outcome.hintUsed
+        : !memoryMiss
           ? Math.max(0, (prev?.skips ?? 0) - 1)
           : (prev?.skips ?? 0),
       lastPracticedAt: nowMs,
       memoryLevel: nextLevel,
-      nextReviewAt: nowMs + REVIEW_INTERVAL_MS[nextLevel],
+      nextReviewAt,
+      srsState: memoryMiss
+        ? 'relearning'
+        : nextLevel >= 2
+          ? 'review'
+          : 'learning',
+      easeFactor: memoryMiss
+        ? Math.max(1.3, Number((prevEase - 0.2).toFixed(2)))
+        : prevEase,
+      intervalDays: nextIntervalDays,
+      learningStep: memoryMiss ? 0 : nextLevel >= 2 ? 1 : 0,
+      lapses: (prev?.lapses ?? 0) + (memoryMiss ? 1 : 0),
     };
 
     nextCardRecords[outcome.cardId] = updated;
@@ -620,20 +692,45 @@ export function recordCardOutcomeToProgress(
   const prevLevel = getCardMemoryLevel(prev);
   const nextLevel = computeNextMemoryLevel(prevLevel, outcome);
 
+  const memoryMiss = isGenuineMemoryMiss(outcome);
+  const prevEase = prev?.easeFactor ?? 2.5;
+  const prevInterval = prev?.intervalDays ?? 0;
+  const nextIntervalDays = memoryMiss
+    ? 0
+    : nextLevel >= 2
+      ? Math.max(1, prevInterval === 0 ? 1 : Math.round(prevInterval * prevEase))
+      : 0;
+  const nextReviewAt = memoryMiss
+    ? nowMs
+    : nextIntervalDays > 0
+      ? nowMs + nextIntervalDays * 24 * 60 * 60 * 1000
+      : nowMs + REVIEW_INTERVAL_MS[nextLevel];
+
   const updated: CardTypingRecord = {
     clears: (prev?.clears ?? 0) + (outcome.skipped ? 0 : 1),
     perfectClears:
       (prev?.perfectClears ?? 0) +
-      (!outcome.skipped && !outcome.hadMiss && !outcome.hintUsed ? 1 : 0),
+      (!outcome.skipped && !memoryMiss ? 1 : 0),
     misses: (prev?.misses ?? 0) + outcome.missCount,
     skips: outcome.skipped
       ? (prev?.skips ?? 0) + 1
-      : !outcome.hadMiss && !outcome.hintUsed
+      : !memoryMiss
         ? Math.max(0, (prev?.skips ?? 0) - 1)
         : (prev?.skips ?? 0),
     lastPracticedAt: nowMs,
     memoryLevel: nextLevel,
-    nextReviewAt: nowMs + REVIEW_INTERVAL_MS[nextLevel],
+    nextReviewAt,
+    srsState: memoryMiss
+      ? 'relearning'
+      : nextLevel >= 2
+        ? 'review'
+        : 'learning',
+    easeFactor: memoryMiss
+      ? Math.max(1.3, Number((prevEase - 0.2).toFixed(2)))
+      : prevEase,
+    intervalDays: nextIntervalDays,
+    learningStep: memoryMiss ? 0 : nextLevel >= 2 ? 1 : 0,
+    lapses: (prev?.lapses ?? 0) + (memoryMiss ? 1 : 0),
   };
 
   const clearedDelta = outcome.skipped ? 0 : 1;
@@ -694,6 +791,10 @@ export function recordRoundStatsToProgress(
     newlyMasteredCount: number;
     memoryLevelUps: number;
     goalJustReached: boolean;
+    rank?: TypingRank;
+    accuracyPct?: number;
+    totalAttempted?: number;
+    rangeSummary?: string;
     now?: Date;
   }
 ): RecordRoundSummary {
@@ -710,6 +811,39 @@ export function recordRoundStatsToProgress(
   const isNewBestCombo =
     params.maxCombo > 0 && params.maxCombo > synced.bestMaxCombo;
 
+  const existingRuns = Array.isArray(synced.recentRuns) ? synced.recentRuns : [];
+  const nextRuns: TypingRunRecord[] =
+    params.clearedInRound > 0 || params.score > 0
+      ? [
+          {
+            id: `${now.getTime()}-${synced.totalRounds + 1}`,
+            playedAt: now.getTime(),
+            rule: params.rule,
+            rangeSummary: params.rangeSummary ?? '全範囲',
+            score: params.score,
+            rank:
+              params.rank ??
+              evaluateTypingRank({
+                clearedCount: params.clearedInRound,
+                totalAttempted: Math.max(1, params.totalAttempted ?? params.clearedInRound),
+                accuracyPct: params.accuracyPct ?? 100,
+                keysPerSec: params.keysPerSec,
+                perfectCount: 0,
+                rule: params.rule,
+              }),
+            clearedCount: params.clearedInRound,
+            totalAttempted: Math.max(
+              params.clearedInRound,
+              params.totalAttempted ?? params.clearedInRound
+            ),
+            accuracyPct: params.accuracyPct ?? 100,
+            keysPerSec: Number(params.keysPerSec.toFixed(1)),
+            maxCombo: params.maxCombo,
+          },
+          ...existingRuns,
+        ].slice(0, 50)
+      : existingRuns;
+
   const nextStore: TypingProgressStore = {
     ...synced,
     totalRounds: synced.totalRounds + 1,
@@ -723,6 +857,7 @@ export function recordRoundStatsToProgress(
         : synced.bestTimeAttackScore,
     bestKeysPerSec: Math.max(synced.bestKeysPerSec, params.keysPerSec),
     bestMaxCombo: Math.max(synced.bestMaxCombo, params.maxCombo),
+    recentRuns: nextRuns,
   };
 
   return {
@@ -752,6 +887,7 @@ export function loadTypingProgress(now: Date = new Date()): TypingProgressStore 
         parsed.cardRecords && typeof parsed.cardRecords === 'object'
           ? parsed.cardRecords
           : {},
+      recentRuns: Array.isArray(parsed.recentRuns) ? parsed.recentRuns : [],
     };
     return syncProgressDate(merged, now);
   } catch {
