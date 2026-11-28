@@ -1,0 +1,6 @@
+{
+  "name": "聴く一問一答",
+  "description": "一問一答の問題と解答を表示し、自然な日本語音声で自動読み上げ・連続再生できる学習サイト",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
