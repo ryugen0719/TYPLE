@@ -11,10 +11,11 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  AnswerPart,
   ClozeSegment,
   QaCard,
+  SubjectDeckDefinition,
   TypingDifficulty,
+  UnitPrefix,
 } from '../types/qa';
 import {
   applyAnkiRatingToProgress,
@@ -27,10 +28,19 @@ import {
 import {
   createTypingTarget,
   getDisplayGuide,
-  isTypableReading,
+  isAtWordSpaceBoundary,
   processTypingKey,
   type RomajiState,
 } from '../utils/romajiEngine';
+import {
+  buildAliasParts,
+  getClozeBlanks,
+  hasCardAliases,
+  isMultiAnswerTerm,
+  isTypableCard,
+} from '../utils/typingCardUtils';
+import { formatUnitLabel, formatUnitNoun } from '../utils/studyEngine';
+import { SubjectSwitcherBar } from './SubjectSwitcherBar';
 import {
   createMultiAnswerState,
   getCircledNumber,
@@ -58,12 +68,6 @@ type ReviewPhase = 'overview' | 'session' | 'done';
 type ReviewMode = 'typing' | 'flashcard';
 type ReviewScope = 'all' | 'selected';
 
-interface BlankTarget {
-  segmentIndex: number;
-  text: string;
-  reading: string;
-}
-
 interface ReviewQueueItem {
   card: QaCard;
   isRelearnInSession: boolean;
@@ -74,6 +78,11 @@ interface AnkiReviewStageProps {
   scopedCards: QaCard[];
   hasCustomRange: boolean;
   rangeSummary: string;
+  unitPrefix?: UnitPrefix;
+  subjects?: SubjectDeckDefinition[];
+  activeSubjectId?: string;
+  lastDeckBySubject?: Record<string, string>;
+  onSelectSubject?: (subjectId: string) => void;
   progress: TypingProgressStore;
   onUpdateProgress: (next: TypingProgressStore) => void;
   difficulty: TypingDifficulty;
@@ -82,65 +91,16 @@ interface AnkiReviewStageProps {
   onSwitchToTyping: () => void;
 }
 
-function getClozeBlanks(card: QaCard): BlankTarget[] {
-  if (card.questionType !== 'cloze' || !card.clozeSegments) return [];
-  const blanks: BlankTarget[] = [];
-  card.clozeSegments.forEach((seg, idx) => {
-    if (seg.kind === 'blank') {
-      blanks.push({
-        segmentIndex: idx,
-        text: seg.text,
-        reading: seg.reading,
-      });
-    }
-  });
-  return blanks;
-}
-
-function isMultiAnswerTerm(card: QaCard): boolean {
-  return (
-    card.questionType === 'term' &&
-    Array.isArray(card.answerParts) &&
-    card.answerParts.length >= 2
-  );
-}
-
-function hasCardAliases(card: QaCard): boolean {
-  return (
-    card.questionType === 'term' &&
-    !isMultiAnswerTerm(card) &&
-    Array.isArray(card.aliases) &&
-    card.aliases.length > 0
-  );
-}
-
-function buildAliasParts(card: QaCard): AnswerPart[] {
-  return [
-    { text: card.answer, reading: card.reading },
-    ...(card.aliases ?? []),
-  ];
-}
-
-function isTypableCard(card: QaCard): boolean {
-  if (card.questionType === 'cloze') {
-    const blanks = getClozeBlanks(card);
-    return blanks.length > 0 && blanks.every((b) => isTypableReading(b.reading));
-  }
-  if (isMultiAnswerTerm(card)) {
-    return card.answerParts!.every((p) => isTypableReading(p.reading));
-  }
-  if (!isTypableReading(card.reading)) return false;
-  if (card.aliases && card.aliases.length > 0) {
-    return card.aliases.every((a) => isTypableReading(a.reading));
-  }
-  return true;
-}
-
 export function AnkiReviewStage({
   allCards,
   scopedCards,
   hasCustomRange,
   rangeSummary,
+  unitPrefix = '授業',
+  subjects = [],
+  activeSubjectId,
+  lastDeckBySubject,
+  onSelectSubject,
   progress,
   onUpdateProgress,
   difficulty,
@@ -148,6 +108,7 @@ export function AnkiReviewStage({
   isModalOpen,
   onSwitchToTyping,
 }: AnkiReviewStageProps) {
+  const unitNoun = formatUnitNoun(unitPrefix);
   const [phase, setPhase] = useState<ReviewPhase>('overview');
   const [reviewScope, setReviewScope] = useState<ReviewScope>('all');
   const [reviewMode, setReviewMode] = useState<ReviewMode>('typing');
@@ -155,6 +116,14 @@ export function AnkiReviewStage({
   const [revealedListIds, setRevealedListIds] = useState<Set<string>>(
     () => new Set()
   );
+
+  // Reset to overview whenever active subject switches
+  useEffect(() => {
+    setPhase('overview');
+    setQueue([]);
+    setStep('recall');
+    setRevealedListIds(new Set());
+  }, [activeSubjectId]);
 
   // Active Anki review session state
   const [queue, setQueue] = useState<ReviewQueueItem[]>([]);
@@ -407,8 +376,8 @@ export function AnkiReviewStage({
       ) {
         return;
       }
-      const normalized = key.toLowerCase();
-      if (normalized.length !== 1 || !/^[a-z0-9'.-]$/.test(normalized)) return;
+      const normalized = key === ' ' ? ' ' : key.toLowerCase();
+      if (normalized.length !== 1 || !/^[a-z0-9'. -]$/.test(normalized)) return;
       setImeWarning(false);
 
       const finishCardTyping = () => {
@@ -597,7 +566,17 @@ export function AnkiReviewStage({
         }
         return;
       }
-      if (e.key === 'Tab' || e.code === 'Space') {
+      if (e.code === 'Space') {
+        if (!multiAnswerState && romajiState && isAtWordSpaceBoundary(romajiState)) {
+          e.preventDefault();
+          handleTypingCharacter(' ');
+          return;
+        }
+        e.preventDefault();
+        handleAdvanceHint();
+        return;
+      }
+      if (e.key === 'Tab') {
         e.preventDefault();
         handleAdvanceHint();
         return;
@@ -629,6 +608,7 @@ export function AnkiReviewStage({
     phase,
     recommendedRating,
     reviewMode,
+    romajiState,
     startSession,
     step,
   ]);
@@ -656,6 +636,18 @@ export function AnkiReviewStage({
         data-testid="anki-review-overview"
         className="w-full max-w-3xl mx-auto flex flex-col gap-7 py-4"
       >
+        {subjects.length > 0 && onSelectSubject && (
+          <SubjectSwitcherBar
+            subjects={subjects}
+            activeSubjectId={activeSubjectId ?? ''}
+            lastDeckBySubject={lastDeckBySubject}
+            onSelectSubject={onSelectSubject}
+            variant="compact"
+            testIdPrefix="review"
+            ariaLabel="復習教科の切替"
+          />
+        )}
+
         {/* Zone 1: Focal Deck Header + Unboxed Telemetry + Primary Actions */}
         <div className="space-y-5">
           <div className="space-y-2.5">
@@ -780,7 +772,7 @@ export function AnkiReviewStage({
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
                   {buckets.practicedCount === 0
                     ? 'タイピングコースを進めると、覚えられていない問題がここにまとまり、忘れる前に復習できます。'
-                    : 'すべての学習済みカードが次回スケジュールまで定着しています。新しい授業コースに進むか、定着済みカードを先取り復習できます。'}
+                    : `すべての学習済みカードが次回スケジュールまで定着しています。新しい${unitNoun}コースに進むか、定着済みカードを先取り復習できます。`}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
@@ -877,7 +869,9 @@ export function AnkiReviewStage({
                         {entry.card.lessonNumber !== null && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span>授業{entry.card.lessonNumber}</span>
+                            <span>
+                              {formatUnitLabel(entry.card.lessonNumber, unitPrefix)}
+                            </span>
                           </>
                         )}
                         <span aria-hidden="true">·</span>
@@ -1141,7 +1135,7 @@ export function AnkiReviewStage({
                   ·
                 </span>
                 <span className="text-slate-400 dark:text-slate-500 hidden sm:inline">
-                  授業{currentCard.lessonNumber}
+                  {formatUnitLabel(currentCard.lessonNumber, unitPrefix)}
                 </span>
               </>
             )}

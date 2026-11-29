@@ -1,38 +1,41 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
   Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Flame,
   HelpCircle,
   Keyboard,
-  Layers,
   Pause,
   Play,
   RotateCcw,
   SkipForward,
-  SlidersHorizontal,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import type {
-  AnswerPart,
   ClozeSegment,
   LessonSummary,
   QaCard,
+  SubjectDeckDefinition,
   TypingDifficulty,
   TypingQuestionFilter,
 } from '../types/qa';
 import {
   createTypingTarget,
   getDisplayGuide,
-  isTypableReading,
+  isAtWordSpaceBoundary,
   processTypingKey,
   type RomajiState,
 } from '../utils/romajiEngine';
+import {
+  buildAliasParts,
+  getClozeBlanks,
+  hasCardAliases,
+  isMultiAnswerTerm,
+  isTypableCard,
+} from '../utils/typingCardUtils';
+import { formatUnitLabel } from '../utils/studyEngine';
+import { formatDeckFullLabel } from '../utils/customDecks';
 import {
   createMultiAnswerState,
   getCircledNumber,
@@ -84,14 +87,9 @@ import {
   TypingSummaryView,
   type TypingCardOutcome,
 } from './TypingSummaryView';
+import { TypingReadyView } from './TypingReadyView';
 
 type GamePhase = 'ready' | 'playing' | 'paused' | 'summary';
-
-interface BlankTarget {
-  segmentIndex: number;
-  text: string;
-  reading: string;
-}
 
 interface RoundQueueItem {
   card: QaCard;
@@ -126,6 +124,12 @@ interface TypingGameStageProps {
   onToggleMemoryRequeue: () => void;
   onChangeLessonCursor: (cursor: number) => void;
   onSelectLessonIds: (ids: string[]) => void;
+  subjects: SubjectDeckDefinition[];
+  activeSubject: SubjectDeckDefinition;
+  lastDeckBySubject?: Record<string, string>;
+  onSelectSubject: (subjectId: string) => void;
+  onOpenDeckStudio: (mode?: 'editor' | 'import') => void;
+  onEditActiveSubject?: () => void;
   typingSfx: boolean;
   isModalOpen: boolean;
   autoStart?: boolean;
@@ -135,82 +139,8 @@ interface TypingGameStageProps {
   onOpenRange: () => void;
 }
 
-const FILTER_OPTIONS: { id: TypingQuestionFilter; label: string }[] = [
-  { id: 'all', label: 'すべて' },
-  { id: 'term', label: '語句のみ' },
-  { id: 'cloze', label: '長文穴埋めのみ' },
-];
-
-const RULE_OPTIONS: { id: TypingGameRule; label: string; keyHint: string }[] = [
-  { id: 'count-10', label: '10問', keyHint: '1' },
-  { id: 'count-20', label: '20問', keyHint: '2' },
-  { id: 'count-all', label: '全問', keyHint: '3' },
-  { id: 'time-60', label: '60秒', keyHint: '4' },
-];
-
-// Default to 'lesson' (時代順 — chronological order from Lesson 20 onward)
-const ORDER_OPTIONS: { id: TypingOrderMode; label: string }[] = [
-  { id: 'lesson', label: '時代順' },
-  { id: 'smart', label: '記憶優先' },
-  { id: 'shuffle', label: 'シャッフル' },
-];
-
 const TIME_ATTACK_MS = 60_000;
 const TIME_BONUS_MS = 2_000;
-
-function getClozeBlanks(card: QaCard): BlankTarget[] {
-  if (card.questionType !== 'cloze' || !card.clozeSegments) return [];
-  const blanks: BlankTarget[] = [];
-  card.clozeSegments.forEach((seg, idx) => {
-    if (seg.kind === 'blank') {
-      blanks.push({
-        segmentIndex: idx,
-        text: seg.text,
-        reading: seg.reading,
-      });
-    }
-  });
-  return blanks;
-}
-
-function isMultiAnswerTerm(card: QaCard): boolean {
-  return (
-    card.questionType === 'term' &&
-    Array.isArray(card.answerParts) &&
-    card.answerParts.length >= 2
-  );
-}
-
-function hasCardAliases(card: QaCard): boolean {
-  return (
-    card.questionType === 'term' &&
-    !isMultiAnswerTerm(card) &&
-    Array.isArray(card.aliases) &&
-    card.aliases.length > 0
-  );
-}
-
-function buildAliasParts(card: QaCard): AnswerPart[] {
-  return [
-    { text: card.answer, reading: card.reading },
-    ...(card.aliases ?? []),
-  ];
-}
-
-function isTypableCard(card: QaCard): boolean {
-  if (card.questionType === 'cloze') {
-    const blanks = getClozeBlanks(card);
-    return blanks.length > 0 && blanks.every((b) => isTypableReading(b.reading));
-  }
-  if (isMultiAnswerTerm(card)) {
-    return card.answerParts!.every((p) => isTypableReading(p.reading));
-  }
-  if (!isTypableReading(card.reading)) return false;
-  if (card.aliases && card.aliases.length > 0) {
-    return card.aliases.every((a) => isTypableReading(a.reading));
-  }
-  return true;
-}
 
 function getRevealPrefixCount(remainingLength: number): number {
   if (remainingLength <= 1) return remainingLength;
@@ -245,6 +175,12 @@ export function TypingGameStage({
   onToggleMemoryRequeue,
   onChangeLessonCursor,
   onSelectLessonIds,
+  subjects,
+  activeSubject,
+  lastDeckBySubject,
+  onSelectSubject,
+  onOpenDeckStudio,
+  onEditActiveSubject,
   typingSfx,
   isModalOpen,
   autoStart = false,
@@ -253,6 +189,7 @@ export function TypingGameStage({
   onToggleTypingSfx,
   onOpenRange,
 }: TypingGameStageProps) {
+  const unitPrefix = activeSubject.unitPrefix;
   const [phase, setPhase] = useState<GamePhase>('ready');
   const [lastBatchStart, setLastBatchStart] = useState<number>(0);
   const [lastBatchSize, setLastBatchSize] = useState<number>(10);
@@ -599,6 +536,8 @@ export function TypingGameStage({
         accuracyPct: roundAccuracyPct,
         rank: roundRank,
         rangeSummary,
+        subjectId: activeSubject.id,
+        subjectName: formatDeckFullLabel(activeSubject),
         newlyMasteredCount: roundNewlyMasteredRef.current,
         memoryLevelUps: roundMemoryLevelUpsRef.current,
         goalJustReached: roundGoalJustReachedRef.current,
@@ -614,8 +553,21 @@ export function TypingGameStage({
         playRoundComplete(summary.isNewBestScore, roundRank);
       }
     },
-    [clearAdvanceTimer, gameRule, onUpdateProgress, rangeSummary, typingSfx]
+    [
+      activeSubject,
+      clearAdvanceTimer,
+      gameRule,
+      onUpdateProgress,
+      rangeSummary,
+      typingSfx,
+    ]
   );
+
+  // Return cleanly to ready screen if the user switches active subject
+  useEffect(() => {
+    clearAdvanceTimer();
+    setPhase('ready');
+  }, [activeSubject.id, clearAdvanceTimer]);
 
   // Active gameplay timer (counts elapsed ms + time-attack countdown; freezes when paused or modal open)
   useEffect(() => {
@@ -994,7 +946,10 @@ export function TypingGameStage({
       }
 
       const normalizedKey = key.toLowerCase();
-      if (normalizedKey.length !== 1 || !/^[a-z0-9'.-]$/.test(normalizedKey)) {
+      if (
+        normalizedKey.length !== 1 ||
+        (normalizedKey !== ' ' && !/^[a-z0-9'.-]$/.test(normalizedKey))
+      ) {
         return;
       }
 
@@ -1611,7 +1566,18 @@ export function TypingGameStage({
 
       if (e.code === 'Space') {
         e.preventDefault();
-        handleAdvanceHint();
+        const atWordSpace =
+          cardTransition === 'active' &&
+          (multiAnswerState
+            ? multiAnswerState.candidates.some((c) =>
+                isAtWordSpaceBoundary(c.romaji)
+              )
+            : isAtWordSpaceBoundary(romajiState));
+        if (atWordSpace) {
+          handleCharacterKey(' ');
+        } else {
+          handleAdvanceHint();
+        }
         return;
       }
 
@@ -1677,6 +1643,7 @@ export function TypingGameStage({
     recommendedNextCourse,
     reviewCards,
     reviewDueCount,
+    romajiState,
     selectedReviewIndex,
     startRoundWithCards,
     weakCardsInScope,
@@ -1743,641 +1710,62 @@ export function TypingGameStage({
 
   // --- READY SCREEN ---
   if (phase === 'ready') {
-    const effectiveRoundCount =
-      gameRule === 'time-60'
-        ? eligibleCards.length
-        : getRuleBatchSize(gameRule, eligibleCards.length);
-
-    const startNum = safeLessonCursor + 1;
-    const endNum = Math.min(
-      eligibleCards.length,
-      safeLessonCursor + effectiveRoundCount
-    );
-    const startLabel =
-      gameRule === 'time-60'
-        ? '60秒アタック開始'
-        : activeSingleCourse
-          ? gameRule === 'count-all' || eligibleCards.length <= effectiveRoundCount
-            ? `授業${activeSingleCourse.lessonNumber}コースを開始（全${effectiveRoundCount}問）`
-            : `授業${activeSingleCourse.lessonNumber}を開始（#${startNum}〜#${endNum}）`
-          : selectedLessonIds.length === 0
-            ? gameRule === 'count-all'
-              ? `最終まとめ開始（全${effectiveRoundCount}問）`
-              : orderMode === 'lesson'
-                ? `最終まとめ開始（#${startNum}〜#${endNum}）`
-                : `最終まとめ開始（${effectiveRoundCount}問）`
-            : orderMode === 'lesson' &&
-                gameRule !== 'count-all' &&
-                eligibleCards.length > effectiveRoundCount
-              ? `開始（#${startNum}〜#${endNum}）`
-              : `タイピング開始（${effectiveRoundCount}問）`;
-
-    const activeBestScore =
-      gameRule === 'time-60'
-        ? progress.bestTimeAttackScore
-        : progress.bestScore;
-    const isFinalSummaryMode = selectedLessonIds.length === 0;
-
-    const activeFilterLabel =
-      FILTER_OPTIONS.find((f) => f.id === questionFilter)?.label ?? 'すべて';
-    const activeOrderLabel =
-      ORDER_OPTIONS.find((o) => o.id === orderMode)?.label ?? '時代順';
-
     return (
-      <section
-        aria-label="タイピング演習準備"
-        data-testid="typing-ready-screen"
-        className="w-full max-w-3xl mx-auto flex flex-col justify-center gap-9 py-4"
-      >
-        {/* Zone 1: Brand Tagline + Focal Course Title + Quiet Progress Line + Primary Start CTA */}
-        <div className="space-y-6">
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span
-                data-testid="typle-tagline"
-                className="font-display text-[11px] font-bold tracking-[0.16em] uppercase text-[#245BDB] dark:text-[#8AB0F8]"
-              >
-                TYPE YOUR KNOWLEDGE.
-              </span>
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#5F6368] dark:text-[#9AA0A6] tabular-nums">
-                <span data-testid="typing-daily-progress">
-                  今日{' '}
-                  <strong className="font-mono font-semibold text-[#202124] dark:text-[#F3F4F2]">
-                    {progress.todayCleared}/{progress.dailyGoal}問
-                  </strong>
-                </span>
-                <span aria-hidden="true" className="text-[#D1D5CE] dark:text-[#3A3F49]">
-                  ·
-                </span>
-                <span data-testid="typing-range-mastery">
-                  定着{' '}
-                  <strong className="font-mono font-semibold text-[#202124] dark:text-[#F3F4F2]">
-                    {masteryStats.masteredCount}/{masteryStats.totalCount}問
-                  </strong>
-                  <span className="font-mono text-[#5F6368] dark:text-[#9AA0A6] ml-1">
-                    ({masteryStats.percent}%)
-                  </span>
-                </span>
-                {completedCoursesCount > 0 && (
-                  <>
-                    <span aria-hidden="true" className="text-[#D1D5CE] dark:text-[#3A3F49]">
-                      ·
-                    </span>
-                    <span>
-                      完了{' '}
-                      <strong className="font-mono font-semibold text-[#3D6E0A] dark:text-[#C7F36B]">
-                        {completedCoursesCount}/{allCourseBars.length}回
-                      </strong>
-                    </span>
-                  </>
-                )}
-                {activeBestScore > 0 && (
-                  <>
-                    <span aria-hidden="true" className="text-[#D1D5CE] dark:text-[#3A3F49]">
-                      ·
-                    </span>
-                    <span>
-                      ベスト{' '}
-                      <strong className="font-mono font-semibold text-[#202124] dark:text-[#F3F4F2]">
-                        {activeBestScore.toLocaleString()}pt
-                      </strong>
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-
-            <h1
-              data-testid="active-course-caption"
-              className="font-display text-3xl sm:text-4xl font-extrabold text-[#202124] dark:text-[#F3F4F2] leading-[1.2] tracking-[-0.02em] [text-wrap:balance]"
-            >
-              {activeSingleCourse
-                ? `授業${activeSingleCourse.lessonNumber}：${activeSingleCourse.lessonTitle}`
-                : isFinalSummaryMode
-                  ? '最終まとめ（全範囲）'
-                  : `選択範囲（${rangeSummary}）`}
-            </h1>
-          </div>
-
-          {/* Primary Start Action & Direct Course Step */}
-          <div className="flex flex-wrap items-center gap-3">
-            {eligibleCards.length > 0 ? (
-              <button
-                type="button"
-                data-start="true"
-                data-testid="typing-start-btn"
-                onClick={handleStartDefaultRound}
-                className="inline-flex items-center justify-center gap-2.5 px-7 py-3 min-h-[50px] rounded-xl bg-[#245BDB] hover:bg-[#1C4BB8] dark:bg-[#5B87F5] dark:hover:bg-[#4875E8] text-white dark:text-[#121417] text-sm sm:text-base font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-offset-[#121417]"
-              >
-                <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                <span>{startLabel}</span>
-                <span className="font-mono text-xs opacity-75 hidden sm:inline">
-                  Enter
-                </span>
-              </button>
-            ) : (
-              <div className="flex items-center gap-3">
-                <p className="text-sm text-[#5F6368] dark:text-[#9AA0A6]">
-                  条件に合う問題がありません。
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onChangeQuestionFilter('all')}
-                  className="text-sm font-bold text-[#245BDB] dark:text-[#8AB0F8] hover:underline whitespace-nowrap"
-                >
-                  すべて表示
-                </button>
-              </div>
-            )}
-
-            {reviewDueCount > 0 && onSwitchToReview ? (
-              <button
-                type="button"
-                data-testid="typing-open-review-btn"
-                onClick={onSwitchToReview}
-                className="inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[50px] rounded-xl border border-[#FF885E]/50 bg-[#FF885E]/10 text-sm font-bold text-[#B8421B] dark:text-[#FF885E] hover:bg-[#FF885E]/18 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Layers className="w-4 h-4" aria-hidden="true" />
-                <span>復習デッキ（{reviewDueCount}問）</span>
-                <span className="font-mono text-[11px] opacity-75 hidden sm:inline">
-                  W
-                </span>
-              </button>
-            ) : weakCardsInScope.length > 0 ? (
-              <button
-                type="button"
-                data-testid="typing-weak-drill-btn"
-                onClick={() =>
-                  startRoundWithCards(weakCardsInScope, {
-                    ruleOverride: 'count-all',
-                    bypassCap: true,
-                    orderOverride: 'shuffle',
-                    trackChronological: false,
-                  })
-                }
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-3 min-h-[50px] rounded-xl border border-[#E8EAE6] dark:border-[#2A2E35] bg-white dark:bg-[#1A1D22] text-sm font-semibold text-[#202124] dark:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830] transition-colors whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="w-4 h-4 text-[#B8421B] dark:text-[#FF885E]" aria-hidden="true" />
-                <span>苦手だけ復習（{weakCardsInScope.length}問）</span>
-                <span className="font-mono text-[11px] text-[#5F6368] dark:text-[#9AA0A6] hidden sm:inline">
-                  W
-                </span>
-              </button>
-            ) : null}
-
-            {activeSingleCourse ? (
-              <div className="flex items-center gap-1 ml-auto">
-                <button
-                  type="button"
-                  disabled={!prevCourse}
-                  onClick={() =>
-                    prevCourse && handleSelectSingleCourse(prevCourse.lessonId)
-                  }
-                  aria-label="前の授業コースへ"
-                  className="inline-flex items-center gap-0.5 px-2.5 py-2 min-h-[40px] rounded-lg text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830] disabled:opacity-30 transition-colors whitespace-nowrap"
-                >
-                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-                  <span>前の授業</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!nextCourse}
-                  onClick={() =>
-                    nextCourse && handleSelectSingleCourse(nextCourse.lessonId)
-                  }
-                  aria-label="次の授業コースへ"
-                  className="inline-flex items-center gap-0.5 px-2.5 py-2 min-h-[40px] rounded-lg text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830] disabled:opacity-30 transition-colors whitespace-nowrap"
-                >
-                  <span>次の授業</span>
-                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            ) : isFinalSummaryMode && recommendedNextCourse ? (
-              <button
-                type="button"
-                data-testid="start-recommended-course-btn"
-                onClick={() =>
-                  handleSelectSingleCourse(recommendedNextCourse.lessonId)
-                }
-                className="inline-flex items-center gap-1.5 px-2 py-2 min-h-[40px] text-xs sm:text-sm font-semibold text-[#245BDB] dark:text-[#8AB0F8] hover:underline whitespace-nowrap shrink-0 ml-auto"
-              >
-                <span>授業{recommendedNextCourse.lessonNumber}から順に始める</span>
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        {/* Zone 2: Clean 14-Lesson Course Accuracy Bar Chart + Final Summary + Range Modal Link */}
-        {allCourseBars.length > 0 && (
-          <div
-            data-testid="typing-lesson-bar-chart"
-            className="pt-6 border-t border-[#E8EAE6] dark:border-[#2A2E35] space-y-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-baseline gap-2">
-                <span className="text-xs font-bold text-[#202124] dark:text-[#F3F4F2]">
-                  授業コース別 正答率
-                </span>
-                <span className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6] hidden sm:inline">
-                  全範囲の演習も授業ごとに自動反映
-                </span>
-              </div>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  data-testid="course-final-summary-btn"
-                  aria-pressed={isFinalSummaryMode}
-                  onClick={() => onSelectLessonIds([])}
-                  className={`px-3 py-1 min-h-[30px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    isFinalSummaryMode
-                      ? 'bg-[#245BDB] dark:bg-[#5B87F5] text-white dark:text-[#121417]'
-                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#242830]'
-                  }`}
-                >
-                  最終まとめ（全範囲）
-                </button>
-                <button
-                  type="button"
-                  data-testid="ready-open-range-btn"
-                  onClick={onOpenRange}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#245BDB] dark:hover:text-[#8AB0F8] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>詳細範囲</span>
-                  <span className="font-mono text-[11px] opacity-70 hidden sm:inline">
-                    [L]
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            <div
-              role="group"
-              aria-label="授業コース別正答率グラフ"
-              className="grid gap-1.5 items-end"
-              style={{
-                gridTemplateColumns: `repeat(${allCourseBars.length}, minmax(0, 1fr))`,
-              }}
-            >
-              {allCourseBars.map((bar) => {
-                const lessonObj = numberedLessons.find(
-                  (l) => l.lessonNumber === bar.lessonNumber
-                );
-                const isSelected =
-                  lessonObj !== undefined &&
-                  selectedLessonIds.includes(lessonObj.lessonId);
-                const isCompleted = bar.total > 0 && bar.mastered >= bar.total;
-                const acc = bar.accuracyPercent;
-                const barFillClass =
-                  acc === null
-                    ? ''
-                    : acc >= 80
-                      ? 'bg-[#94D82D] dark:bg-[#C7F36B]'
-                      : acc >= 50
-                        ? 'bg-[#245BDB] dark:bg-[#5B87F5]'
-                        : 'bg-[#FF885E]';
-                const accTextClass =
-                  acc === null
-                    ? 'text-[#9AA0A6]/70 dark:text-[#6B7280]'
-                    : acc >= 80
-                      ? 'text-[#3D6E0A] dark:text-[#C7F36B]'
-                      : acc >= 50
-                        ? 'text-[#245BDB] dark:text-[#8AB0F8]'
-                        : 'text-[#B8421B] dark:text-[#FF885E]';
-
-                return (
-                  <button
-                    key={bar.lessonNumber}
-                    type="button"
-                    data-testid={`course-bar-${bar.lessonNumber}`}
-                    aria-pressed={isSelected}
-                    aria-label={
-                      acc !== null
-                        ? `授業${bar.lessonNumber} ${bar.lessonTitle}コースを選択（正答率${acc}%・定着${bar.mastered}/${bar.total}問）`
-                        : `授業${bar.lessonNumber} ${bar.lessonTitle}コースを選択（未演習）`
-                    }
-                    title={
-                      acc !== null
-                        ? `授業${bar.lessonNumber}：${bar.lessonTitle}（正答率 ${acc}% [${bar.cleanAnswers}/${bar.totalAttempts}]・定着 ${bar.mastered}/${bar.total}問）`
-                        : `授業${bar.lessonNumber}：${bar.lessonTitle}（未演習・全${bar.total}問）`
-                    }
-                    onClick={(e) =>
-                      handleCourseBarClick(bar.lessonNumber, e.shiftKey)
-                    }
-                    className={`group flex flex-col items-center gap-1 rounded-lg px-0.5 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-[#5B87F5] ${
-                      isSelected
-                        ? 'bg-[#245BDB]/10 dark:bg-[#5B87F5]/16 ring-1 ring-[#245BDB] dark:ring-[#5B87F5]'
-                        : 'hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229]'
-                    }`}
-                  >
-                    <span
-                      className={`font-mono text-[9px] sm:text-[10px] font-bold tabular-nums leading-none ${accTextClass}`}
-                    >
-                      {acc !== null ? `${acc}%` : '—'}
-                    </span>
-                    <div className="relative w-full h-12 rounded-[4px] bg-[#E8EAE6] dark:bg-[#2A2E35] overflow-hidden">
-                      {acc !== null && (
-                        <div
-                          className={`absolute inset-x-0 bottom-0 h-full ${barFillClass} origin-bottom transition-transform duration-200`}
-                          style={{
-                            transform: `scaleY(${Math.max(0.08, acc / 100)})`,
-                          }}
-                        />
-                      )}
-                      {isCompleted && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-x-0 top-1 flex justify-center text-[#1F3506]"
-                        >
-                          <Check className="w-2.5 h-2.5 stroke-[3]" />
-                        </span>
-                      )}
-                    </div>
-                    <span
-                      className={`font-mono text-[11px] tabular-nums leading-none ${
-                        isSelected
-                          ? 'font-bold text-[#245BDB] dark:text-[#8AB0F8]'
-                          : isCompleted
-                            ? 'font-bold text-[#3D6E0A] dark:text-[#C7F36B]'
-                            : 'text-[#5F6368] dark:text-[#9AA0A6] group-hover:text-[#202124] dark:group-hover:text-[#F3F4F2]'
-                      }`}
-                    >
-                      {bar.lessonNumber}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Zone 3: Compact Rule + Difficulty Strip + Collapsible Detailed Options */}
-        <div className="pt-5 border-t border-[#E8EAE6] dark:border-[#2A2E35] space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Compact 1-Row Rule Segmented Control */}
-              <div
-                role="group"
-                aria-label="出題数・ルール"
-                className="inline-flex items-center gap-1 p-1 bg-[#EEF0EB] dark:bg-[#1A1D22] border border-[#E8EAE6] dark:border-[#2A2E35] rounded-xl"
-              >
-                {RULE_OPTIONS.map((opt) => {
-                  const active = gameRule === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={active}
-                      data-testid={`typing-rule-${opt.id}`}
-                      onClick={() => onChangeGameRule(opt.id)}
-                      className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-white dark:bg-[#262B33] text-[#202124] dark:text-[#F3F4F2] shadow-xs'
-                          : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
-                      }`}
-                    >
-                      {opt.id === 'count-all' && activeSingleCourse
-                        ? 'コース全問'
-                        : opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Difficulty Segmented Control (Normal vs High-Level Aliases) */}
-              <div
-                role="group"
-                aria-label="難易度（別名出題ルール）"
-                className="inline-flex items-center gap-1 p-1 bg-[#EEF0EB] dark:bg-[#1A1D22] border border-[#E8EAE6] dark:border-[#2A2E35] rounded-xl"
-              >
-                <button
-                  type="button"
-                  aria-pressed={difficulty === 'normal'}
-                  data-testid="typing-difficulty-normal"
-                  onClick={() => onChangeDifficulty('normal')}
-                  className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    difficulty === 'normal'
-                      ? 'bg-white dark:bg-[#262B33] text-[#202124] dark:text-[#F3F4F2] shadow-xs'
-                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
-                  }`}
-                >
-                  普通
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={difficulty === 'high'}
-                  data-testid="typing-difficulty-high"
-                  onClick={() => onChangeDifficulty('high')}
-                  className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    difficulty === 'high'
-                      ? 'bg-[#FF885E] text-[#202124] font-bold shadow-xs'
-                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
-                  }`}
-                >
-                  ハイレベル
-                </button>
-              </div>
-            </div>
-
-            {/* Quiet Options Disclosure Button with Live Summary */}
-            <button
-              type="button"
-              data-testid="typing-options-toggle"
-              aria-expanded={showOptions}
-              onClick={() => setShowOptions((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-lg text-xs text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2] hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229] transition-colors whitespace-nowrap"
-            >
-              <span>
-                {activeOrderLabel} · {activeFilterLabel}
-                {memoryRequeue ? ' · コース最後再出題' : ''}
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                  showOptions ? 'rotate-180 text-[#202124] dark:text-[#F3F4F2]' : ''
-                }`}
-                aria-hidden="true"
-              />
-            </button>
-          </div>
-
-          {aliasCardsInScope > 0 && (
-            <p
-              data-testid="typing-alias-mode-hint"
-              className="text-xs text-[#5F6368] dark:text-[#9AA0A6]"
-            >
-              {difficulty === 'high' ? (
-                <span>
-                  <strong className="font-bold text-[#B8421B] dark:text-[#FF885E]">
-                    ハイレベル
-                  </strong>
-                  ：別名のある{aliasCardsInScope}問は
-                  <strong className="font-semibold text-[#202124] dark:text-[#F3F4F2]">
-                    本名＋別名の両方
-                  </strong>
-                  を入力（順不同OK · +{HIGH_LEVEL_ALIAS_EXTRA_BONUS}pt）
-                </span>
-              ) : (
-                <span>
-                  別名のある{aliasCardsInScope}問は本名・別名の
-                  <strong className="font-semibold text-[#202124] dark:text-[#F3F4F2]">
-                    どちらか
-                  </strong>
-                  で正解
-                </span>
-              )}
-            </p>
-          )}
-
-          {/* Expandable Detailed Options (collapsed by default for calm start screen) */}
-          {showOptions && (
-            <div
-              data-testid="typing-options-panel"
-              className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-4"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-slate-700 dark:text-slate-200">
-                      出題形式{' '}
-                      <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
-                        [Q]
-                      </span>
-                    </span>
-                    <span className="text-slate-400 dark:text-slate-500 tabular-nums">
-                      語句 {termCount} · 長文 {clozeCount}
-                    </span>
-                  </div>
-                  <div
-                    role="group"
-                    aria-label="出題形式フィルター"
-                    className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-lg"
-                  >
-                    {FILTER_OPTIONS.map((opt) => {
-                      const active = questionFilter === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={active}
-                          data-testid={`typing-filter-${opt.id}`}
-                          onClick={() => onChangeQuestionFilter(opt.id)}
-                          className={`px-2 py-1.5 min-h-[34px] rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                            active
-                              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-slate-700 dark:text-slate-200">
-                      出題順{' '}
-                      <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
-                        [O]
-                      </span>
-                    </span>
-                    {orderMode === 'lesson' && safeLessonCursor > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => onChangeLessonCursor(0)}
-                        className="text-[11px] text-blue-700 dark:text-blue-400 hover:underline font-medium"
-                      >
-                        1問目に戻す [0]
-                      </button>
-                    )}
-                  </div>
-                  <div
-                    role="group"
-                    aria-label="出題順"
-                    className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-lg"
-                  >
-                    {ORDER_OPTIONS.map((opt) => {
-                      const active = orderMode === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={active}
-                          data-testid={`typing-order-${opt.id}`}
-                          onClick={() => onChangeOrderMode(opt.id)}
-                          className={`px-2 py-1.5 min-h-[34px] rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                            active
-                              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600 dark:text-slate-300">
-                <button
-                  type="button"
-                  aria-pressed={memoryRequeue}
-                  data-testid="typing-requeue-toggle"
-                  onClick={onToggleMemoryRequeue}
-                  className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors"
-                >
-                  <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
-                    [M]
-                  </span>
-                  <span>コース最後にも再出題：</span>
-                  <strong
-                    className={
-                      memoryRequeue
-                        ? 'text-blue-700 dark:text-blue-400'
-                        : 'text-slate-400 dark:text-slate-500'
-                    }
-                  >
-                    {memoryRequeue ? 'オン' : 'オフ'}
-                  </strong>
-                </button>
-
-                <button
-                  type="button"
-                  aria-pressed={typingSfx}
-                  onClick={onToggleTypingSfx}
-                  className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors"
-                >
-                  <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
-                    [S]
-                  </span>
-                  <span>効果音：</span>
-                  <strong
-                    className={
-                      typingSfx
-                        ? 'text-[#245BDB] dark:text-[#8AB0F8]'
-                        : 'text-[#5F6368] dark:text-[#9AA0A6]'
-                    }
-                  >
-                    {typingSfx ? 'オン' : 'オフ'}
-                  </strong>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Minimal Keyboard Whisper */}
-          <p className="text-[11px] text-slate-400 dark:text-slate-500">
-            <span className="font-mono text-slate-500 dark:text-slate-400">Enter</span> 開始 ·{' '}
-            <span className="font-mono text-slate-500 dark:text-slate-400">←/→</span> 授業切替 ·{' '}
-            <span className="font-mono text-slate-500 dark:text-slate-400">H</span> 難易度 ·{' '}
-            <span className="font-mono text-slate-500 dark:text-slate-400">L</span> 範囲指定 ·{' '}
-            <span className="font-mono text-slate-500 dark:text-slate-400">E</span> オプション
-          </p>
-        </div>
-      </section>
+      <TypingReadyView
+        subjects={subjects}
+        activeSubject={activeSubject}
+        lastDeckBySubject={lastDeckBySubject}
+        onSelectSubject={onSelectSubject}
+        onOpenDeckStudio={onOpenDeckStudio}
+        onEditActiveSubject={onEditActiveSubject}
+        progress={progress}
+        masteryStats={masteryStats}
+        eligibleCardsCount={eligibleCards.length}
+        termCount={termCount}
+        clozeCount={clozeCount}
+        aliasCardsInScope={aliasCardsInScope}
+        weakCardsInScope={weakCardsInScope}
+        allCourseBars={allCourseBars}
+        numberedLessons={numberedLessons}
+        selectedLessonIds={selectedLessonIds}
+        rangeSummary={rangeSummary}
+        activeSingleCourse={activeSingleCourse}
+        prevCourse={prevCourse}
+        nextCourse={nextCourse}
+        recommendedNextCourse={recommendedNextCourse}
+        completedCoursesCount={completedCoursesCount}
+        safeLessonCursor={safeLessonCursor}
+        gameRule={gameRule}
+        difficulty={difficulty}
+        questionFilter={questionFilter}
+        orderMode={orderMode}
+        memoryRequeue={memoryRequeue}
+        typingSfx={typingSfx}
+        showOptions={showOptions}
+        reviewDueCount={reviewDueCount}
+        onToggleShowOptions={() => setShowOptions((prev) => !prev)}
+        onStartDefaultRound={handleStartDefaultRound}
+        onStartWeakDrill={() =>
+          startRoundWithCards(weakCardsInScope, {
+            ruleOverride: 'count-all',
+            bypassCap: true,
+            orderOverride: 'shuffle',
+            trackChronological: false,
+          })
+        }
+        onSelectSingleCourse={handleSelectSingleCourse}
+        onSelectLessonIds={onSelectLessonIds}
+        onCourseBarClick={handleCourseBarClick}
+        onChangeGameRule={onChangeGameRule}
+        onChangeDifficulty={onChangeDifficulty}
+        onChangeQuestionFilter={onChangeQuestionFilter}
+        onChangeOrderMode={onChangeOrderMode}
+        onChangeLessonCursor={onChangeLessonCursor}
+        onToggleMemoryRequeue={onToggleMemoryRequeue}
+        onToggleTypingSfx={onToggleTypingSfx}
+        onSwitchToReview={onSwitchToReview}
+        onOpenRange={onOpenRange}
+      />
     );
   }
 
@@ -2392,14 +1780,15 @@ export function TypingGameStage({
     return (
       <TypingSummaryView
         rule={gameRule}
-          rangeSummary={rangeSummary}
-          activeCourse={activeSingleCourse}
-          activeCourseMastered={activeCourseBar?.mastered}
-          activeCourseTotal={activeCourseBar?.total}
-          nextCourse={nextCourse}
-          onAdvanceToNextCourse={
-            activeSingleCourse ? handleAdvanceToNextCourse : undefined
-          }
+        unitPrefix={unitPrefix}
+        rangeSummary={rangeSummary}
+        activeCourse={activeSingleCourse}
+        activeCourseMastered={activeCourseBar?.mastered}
+        activeCourseTotal={activeCourseBar?.total}
+        nextCourse={nextCourse}
+        onAdvanceToNextCourse={
+          activeSingleCourse ? handleAdvanceToNextCourse : undefined
+        }
           score={score}
           rank={finalRank}
           outcomes={outcomes}
@@ -2627,7 +2016,7 @@ export function TypingGameStage({
                     ·
                   </span>
                   <span className="text-[#5F6368] dark:text-[#9AA0A6] text-xs hidden md:inline">
-                    授業{currentCard.lessonNumber}
+                    {formatUnitLabel(currentCard.lessonNumber, unitPrefix)}
                   </span>
                 </>
               )}
@@ -3670,7 +3059,7 @@ export function TypingGameStage({
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
                 <span className="font-semibold text-[#202124] dark:text-[#F3F4F2]">
                   {currentCard.lessonNumber !== null
-                    ? `授業${currentCard.lessonNumber}：${currentCard.lessonTitle}`
+                    ? `${formatUnitLabel(currentCard.lessonNumber, unitPrefix)}：${currentCard.lessonTitle}`
                     : currentCard.lessonTitle}
                 </span>
                 {learningContextTopics.length > 0 && (

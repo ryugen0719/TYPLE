@@ -68,3 +68,66 @@ export interface AudioSettings {
   typingSfx: boolean;
   typingSfxVolume: number; // 0.2 - 1.0
 }
+
+export type UnitPrefix = '授業' | '単元' | '章' | 'Unit' | 'Chapter';
+
+export type SubjectInputKind = 'japanese' | 'english' | 'mixed';
+
+export interface SubjectDeckDefinition {
+  /** Hierarchical material/deck ID: `${subjectId}/${materialSlug}` */
+  id: string;
+  /** Level 1: Subject ID (e.g. 'history_sogo', 'english') */
+  subjectId: string;
+  /** Level 1: Subject display name (e.g. '歴史総合', '英語') */
+  subjectName: string;
+  /** Level 2: Material display name (e.g. '一問一答', '暗唱例文集') */
+  name: string;
+  shortName: string;
+  description: string;
+  unitPrefix: UnitPrefix;
+  source: 'builtin' | 'custom';
+  inputKind: SubjectInputKind;
+  /** Asset path for built-in materials loaded via fetch */
+  assetUrl?: string;
+}
+
+export interface SubjectGroup {
+  subjectId: string;
+  subjectName: string;
+  materials: SubjectDeckDefinition[];
+}
+
+export interface CustomCardInput {
+  id?: string;
+  question: string;
+  answer: string;
+  reading: string;
+  unitNumber: number | null;
+  unitTitle: string;
+  importance?: ImportanceLevel;
+  aliases?: string;
+}
+
+export interface CustomDeckRecord {
+  id: string;
+  subjectId: string;
+  subjectName: string;
+  name: string;
+  shortName: string;
+  description: string;
+  unitPrefix: UnitPrefix;
+  inputKind: SubjectInputKind;
+  /** Canonical TSV payload so both Studio-created and imported CSV/TSV decks share one clean parser */
+  rawContent: string;
+  cardCount: number;
+  unitCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SubjectScopeState {
+  selectedLessonIds: string[];
+  importance: FilterState['importance'];
+  typingCursors: Record<string, number>;
+}
+

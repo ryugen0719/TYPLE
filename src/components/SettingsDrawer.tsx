@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   Moon,
-  RotateCcw,
+  Plus,
   Search,
   Sun,
   Trash2,
@@ -14,9 +14,12 @@ import type {
   AudioSettings,
   FilterState,
   LessonSummary,
+  UnitPrefix,
 } from '../types/qa';
 import {
   formatSelectedLessonsSummary,
+  formatUnitLabel,
+  formatUnitNoun,
   selectLessonRange,
   toggleLessonSelection,
 } from '../utils/studyEngine';
@@ -33,13 +36,14 @@ interface SettingsDrawerProps {
   filter: FilterState;
   onUpdateFilter: (patch: Partial<FilterState>) => void;
   onResetFilters: () => void;
+  unitPrefix?: UnitPrefix;
   lessons: LessonSummary[];
   filteredCount: number;
   totalCount: number;
   deckLabel: string;
   isCustomDeck: boolean;
-  onImportTsv: (fileName: string, content: string) => void;
-  onRestoreDefaultDeck: () => void;
+  onOpenDeckStudio: (tab?: 'editor' | 'import') => void;
+  onEditActiveCustomDeck?: () => void;
   totalClearedCount: number;
   recordedCardCount: number;
   onExportProgressBackup: () => void;
@@ -64,20 +68,21 @@ export function SettingsDrawer({
   filter,
   onUpdateFilter,
   onResetFilters,
+  unitPrefix = '授業',
   lessons,
   filteredCount,
   totalCount,
   deckLabel,
   isCustomDeck,
-  onImportTsv,
-  onRestoreDefaultDeck,
+  onOpenDeckStudio,
+  onEditActiveCustomDeck,
   totalClearedCount,
   recordedCardCount,
   onExportProgressBackup,
   onImportProgressBackup,
   onResetProgress,
 }: SettingsDrawerProps) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const unitNoun = formatUnitNoun(unitPrefix);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const rangeSectionRef = useRef<HTMLDivElement | null>(null);
   const lessonTagRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -136,19 +141,6 @@ export function SettingsDrawer({
 
   if (!isOpen) return null;
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onImportTsv(file.name, reader.result);
-      }
-    };
-    reader.readAsText(file, 'utf-8');
-    e.target.value = '';
-  };
-
   const handleBackupFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -169,7 +161,8 @@ export function SettingsDrawer({
 
   const selectedSummary = formatSelectedLessonsSummary(
     filter.selectedLessonIds,
-    lessons
+    lessons,
+    unitPrefix
   );
 
   const handleApplyLessonRange = () => {
@@ -323,11 +316,11 @@ export function SettingsDrawer({
             </div>
           </div>
 
-          {/* Lesson Number Tag Range Selection */}
+          {/* Unit Number Tag Range Selection */}
           <div ref={rangeSectionRef} className="p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-[#202124] dark:text-[#F3F4F2]">
-                授業番号で範囲指定（{filteredCount} / {totalCount}問）
+                {unitNoun}番号で範囲指定（{filteredCount} / {totalCount}問）
               </span>
               {hasActiveFilter && (
                 <button
@@ -346,14 +339,14 @@ export function SettingsDrawer({
                 <div className="flex items-center gap-1.5">
                   <select
                     id="range-lesson-start"
-                    aria-label="開始授業番号"
+                    aria-label={`開始${unitNoun}番号`}
                     value={rangeStart}
                     onChange={(e) => setRangeStart(Number(e.target.value))}
                     className="flex-1 min-w-0 min-h-[34px] px-2 py-1 rounded-lg border border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5] dark:bg-[#121417] text-xs text-[#202124] dark:text-[#F3F4F2] focus:outline-none focus:ring-2 focus:ring-[#245BDB] dark:focus:ring-[#5B87F5]"
                   >
                     {numberedLessons.map((l) => (
                       <option key={l.lessonId} value={l.lessonNumber}>
-                        授業{l.lessonNumber}
+                        {formatUnitLabel(l.lessonNumber, unitPrefix)}
                       </option>
                     ))}
                   </select>
@@ -362,14 +355,14 @@ export function SettingsDrawer({
                   </span>
                   <select
                     id="range-lesson-end"
-                    aria-label="終了授業番号"
+                    aria-label={`終了${unitNoun}番号`}
                     value={rangeEnd}
                     onChange={(e) => setRangeEnd(Number(e.target.value))}
                     className="flex-1 min-w-0 min-h-[34px] px-2 py-1 rounded-lg border border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5] dark:bg-[#121417] text-xs text-[#202124] dark:text-[#F3F4F2] focus:outline-none focus:ring-2 focus:ring-[#245BDB] dark:focus:ring-[#5B87F5]"
                   >
                     {numberedLessons.map((l) => (
                       <option key={l.lessonId} value={l.lessonNumber}>
-                        授業{l.lessonNumber}
+                        {formatUnitLabel(l.lessonNumber, unitPrefix)}
                       </option>
                     ))}
                   </select>
@@ -385,7 +378,7 @@ export function SettingsDrawer({
                 {/* Clickable Lesson Number Tag Grid */}
                 <div
                   role="group"
-                  aria-label="授業番号タグ選択"
+                  aria-label={`${unitNoun}番号タグ選択`}
                   className="grid grid-cols-5 gap-1.5"
                 >
                   {lessons.map((lesson, idx) => {
@@ -398,7 +391,7 @@ export function SettingsDrawer({
                         : lesson.lessonTitle;
                     const tooltip =
                       lesson.lessonNumber !== null
-                        ? `授業${lesson.lessonNumber}：${lesson.lessonTitle}（${lesson.totalCount}問）`
+                        ? `${formatUnitLabel(lesson.lessonNumber, unitPrefix)}：${lesson.lessonTitle}（${lesson.totalCount}問）`
                         : `${lesson.lessonTitle}（${lesson.totalCount}問）`;
                     return (
                       <button
@@ -408,7 +401,11 @@ export function SettingsDrawer({
                         }}
                         type="button"
                         aria-pressed={isSelected}
-                        aria-label={`授業${tagLabel}`}
+                        aria-label={
+                          lesson.lessonNumber !== null
+                            ? formatUnitLabel(lesson.lessonNumber, unitPrefix)
+                            : lesson.lessonTitle
+                        }
                         title={tooltip}
                         data-testid={`lesson-tag-${lesson.lessonId}`}
                         onKeyDown={(e) => {
@@ -612,43 +609,56 @@ export function SettingsDrawer({
             )}
           </div>
 
-          {/* Deck Data Import */}
-          <div className="p-4">
+          {/* Deck & Subject Management */}
+          <div className="p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#202124] dark:text-[#F3F4F2]">
+                教材・科目データ
+              </span>
               <span
-                className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6] truncate"
+                className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6] truncate max-w-[190px]"
                 title={deckLabel}
               >
                 {deckLabel}
               </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".txt,.tsv,.csv"
-                  onChange={handleFileChange}
-                  className="hidden"
-                  aria-label="TSVファイルを読み込む"
-                />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="settings-open-deck-studio-btn"
+                onClick={() => {
+                  onClose();
+                  onOpenDeckStudio('editor');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[32px] rounded-lg border border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5] dark:bg-[#121417] text-xs font-semibold text-[#202124] dark:text-[#F3F4F2] hover:border-[#245BDB] dark:hover:border-[#5B87F5] transition-colors whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#245BDB] dark:text-[#5B87F5]" aria-hidden="true" />
+                <span>新規作成</span>
+              </button>
+              <button
+                type="button"
+                data-testid="settings-open-deck-import-btn"
+                onClick={() => {
+                  onClose();
+                  onOpenDeckStudio('import');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[32px] rounded-lg border border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5] dark:bg-[#121417] text-xs font-semibold text-[#202124] dark:text-[#F3F4F2] hover:border-[#245BDB] dark:hover:border-[#5B87F5] transition-colors whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>CSV/TSV読込</span>
+              </button>
+              {isCustomDeck && onEditActiveCustomDeck && (
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[28px] rounded-lg border border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5] dark:bg-[#121417] text-[11px] font-semibold text-[#202124] dark:text-[#F3F4F2] hover:border-[#245BDB] dark:hover:border-[#5B87F5] transition-colors whitespace-nowrap"
+                  onClick={() => {
+                    onClose();
+                    onEditActiveCustomDeck();
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[32px] rounded-lg border border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5] dark:bg-[#121417] text-xs font-semibold text-[#245BDB] dark:text-[#8AB0F8] hover:border-[#245BDB] dark:hover:border-[#5B87F5] transition-colors whitespace-nowrap"
                 >
-                  <Upload className="w-3 h-3" aria-hidden="true" />
-                  <span>TSV読込</span>
+                  <span>この教材を編集</span>
                 </button>
-                {isCustomDeck && (
-                  <button
-                    type="button"
-                    onClick={onRestoreDefaultDeck}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[28px] rounded-lg border border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5] dark:bg-[#121417] text-[11px] font-semibold text-[#202124] dark:text-[#F3F4F2] hover:border-[#245BDB] dark:hover:border-[#5B87F5] transition-colors whitespace-nowrap"
-                  >
-                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                    <span>戻す</span>
-                  </button>
-                )}
-              </div>
+              )}
             </div>
           </div>
         </div>

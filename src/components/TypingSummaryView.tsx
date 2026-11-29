@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { ArrowRight, Layers, Play, RotateCcw } from 'lucide-react';
-import type { LessonSummary, QaCard } from '../types/qa';
+import type { LessonSummary, QaCard, UnitPrefix } from '../types/qa';
+import { formatUnitLabel } from '../utils/studyEngine';
 import { isCardMemoryMiss } from '../utils/ankiSrs';
 import {
   getCardMemoryLevel,
@@ -24,6 +25,7 @@ export interface TypingCardOutcome {
 
 interface TypingSummaryViewProps {
   rule: TypingGameRule;
+  unitPrefix?: UnitPrefix;
   rangeSummary: string;
   activeCourse: LessonSummary | null;
   activeCourseMastered?: number;
@@ -77,6 +79,7 @@ function getRankColorClass(rank: TypingRank): string {
 
 export function TypingSummaryView({
   rule,
+  unitPrefix = '授業',
   rangeSummary,
   activeCourse,
   activeCourseMastered,
@@ -297,7 +300,7 @@ export function TypingSummaryView({
             typeof activeCourseTotal === 'number' &&
             activeCourseTotal > 0 && (
               <span className="font-medium text-[#202124] dark:text-[#F3F4F2]">
-                授業{activeCourse.lessonNumber} 定着 {activeCourseMastered}/
+                {formatUnitLabel(activeCourse.lessonNumber, unitPrefix)} 定着 {activeCourseMastered}/
                 {activeCourseTotal}問
                 {activeCourseMastered >= activeCourseTotal && (
                   <span className="ml-1.5 font-bold text-[#3D6E0A] dark:text-[#C7F36B]">
@@ -346,7 +349,7 @@ export function TypingSummaryView({
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
             <span>
               {nextCourse
-                ? `次のコースへ進む：授業${nextCourse.lessonNumber}`
+                ? `次のコースへ進む：${formatUnitLabel(nextCourse.lessonNumber, unitPrefix)}`
                 : '最終まとめ（全範囲）へ進む'}
             </span>
             <span className="font-mono text-[11px] opacity-80 hidden sm:inline">
@@ -396,7 +399,7 @@ export function TypingSummaryView({
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
             <span>
               {nextCourse
-                ? `次のコースへ：授業${nextCourse.lessonNumber}`
+                ? `次のコースへ：${formatUnitLabel(nextCourse.lessonNumber, unitPrefix)}`
                 : '最終まとめ（全範囲）へ'}
             </span>
             <span className="font-mono text-[11px] opacity-80 hidden sm:inline">

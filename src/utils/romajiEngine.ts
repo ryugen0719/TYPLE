@@ -3,6 +3,8 @@ export interface MoraToken {
   options: string[];
   /** True when token is syllabic ん and single 'n' may complete it before a non-vowel/non-y/non-n consonant */
   allowSingleN?: boolean;
+  /** True when an English/ASCII word boundary space precedes this token */
+  spaceBefore?: boolean;
 }
 
 export interface RomajiState {
@@ -16,6 +18,8 @@ export interface RomajiState {
   committedKana: string;
   /** True if single 'n' was typed on an allowSingleN token and awaits either 'n' or next consonant */
   pendingSingleN: boolean;
+  /** True if user already typed the optional Space before currentToken */
+  spaceTypedForCurrent?: boolean;
   completed: boolean;
 }
 
@@ -206,6 +210,20 @@ const SKIPPED_SEPARATORS = new Set([
   ')',
   ',',
   '，',
+  "'",
+  '’',
+  '?',
+  '？',
+  '!',
+  '！',
+  '"',
+  '“',
+  '”',
+  '[',
+  ']',
+  '［',
+  '］',
+  '→',
 ]);
 
 /**
@@ -273,16 +291,64 @@ function getSokuonConsonants(nextOptions: string[]): string[] {
  */
 export function tokenizeReading(rawReading: string): MoraToken[] {
   const normalized = normalizeReadingForTyping(rawReading);
-  // Strip ignored separator punctuation upfront so lookahead across separators works cleanly
-  const compact = Array.from(normalized)
-    .filter((ch) => !SKIPPED_SEPARATORS.has(ch))
-    .join('');
+  // Build compact string while recording positions where an ASCII word-boundary space occurred
+  const compactChars: string[] = [];
+  const spaceBeforeCompactIndex = new Set<number>();
+  let pendingSpace = false;
+
+  const normChars = Array.from(normalized);
+  for (let idx = 0; idx < normChars.length; idx += 1) {
+    const ch = normChars[idx];
+    if (ch === ' ' || ch === '　') {
+      if (compactChars.length > 0) {
+        pendingSpace = true;
+      }
+      continue;
+    }
+    if (SKIPPED_SEPARATORS.has(ch)) {
+      continue;
+    }
+    // Skip sentence-ending/abbreviation periods (e.g., "teacher.", "Mr.", "U.S.") while keeping numeric decimals (e.g., "1.67")
+    if (ch === '.') {
+      const prevRaw = normChars[idx - 1] ?? '';
+      const nextRaw = normChars[idx + 1] ?? '';
+      const isDecimal = /^[0-9]$/.test(prevRaw) && /^[0-9]$/.test(nextRaw);
+      if (!isDecimal) {
+        continue;
+      }
+    }
+    // Skip standalone/dialogue dashes (e.g., "-Yes", " - ") while keeping compound hyphens (e.g., "sixteen-year-old")
+    if (ch === '-') {
+      const prevRaw = normChars[idx - 1] ?? '';
+      const nextRaw = normChars[idx + 1] ?? '';
+      const isCompoundHyphen =
+        /^[a-z0-9]$/.test(prevRaw) && /^[a-z0-9]$/.test(nextRaw);
+      if (!isCompoundHyphen) {
+        if (compactChars.length > 0) {
+          pendingSpace = true;
+        }
+        continue;
+      }
+    }
+    if (pendingSpace) {
+      const prevCh = compactChars[compactChars.length - 1] ?? '';
+      // Preserve word-boundary space when separating English/alphanumeric words
+      if (/^[a-z0-9.-]$/.test(prevCh) && /^[a-z0-9.-]$/.test(ch)) {
+        spaceBeforeCompactIndex.add(compactChars.length);
+      }
+      pendingSpace = false;
+    }
+    compactChars.push(ch);
+  }
+
+  const compact = compactChars.join('');
 
   const tokens: MoraToken[] = [];
   let i = 0;
 
   while (i < compact.length) {
     const ch = compact[i];
+    const hasSpaceBefore = spaceBeforeCompactIndex.has(i);
 
     // 1. Handle small っ (sokuon) + following mora as combined or explicit ltu/xtu
     if (ch === 'っ' && i + 1 < compact.length) {
@@ -348,11 +414,12 @@ export function tokenizeReading(rawReading: string): MoraToken[] {
       continue;
     }
 
-    // 5. Direct ASCII alphanumeric / dot / hyphen (e.g., 1924, wasp, 1.67, t)
+    // 5. Direct ASCII alphanumeric / dot / hyphen (e.g., 1924, wasp, 1.67, look forward to)
     if (/^[a-z0-9.-]$/.test(ch)) {
       tokens.push({
         kana: ch,
         options: [ch],
+        ...(hasSpaceBefore ? { spaceBefore: true } : {}),
       });
       i += 1;
       continue;
@@ -378,8 +445,25 @@ export function createTypingTarget(rawReading: string): RomajiState {
     committedRomaji: '',
     committedKana: '',
     pendingSingleN: false,
+    spaceTypedForCurrent: false,
     completed: tokens.length === 0,
   };
+}
+
+/**
+ * Returns true when the current romaji state is positioned right at an English
+ * word-boundary space that the user can type (or skip) with the Space bar.
+ */
+export function isAtWordSpaceBoundary(state: RomajiState | null): boolean {
+  if (!state || state.completed || state.tokenIndex >= state.tokens.length) {
+    return false;
+  }
+  const current = state.tokens[state.tokenIndex];
+  return (
+    Boolean(current?.spaceBefore) &&
+    state.currentBuffer === '' &&
+    !state.spaceTypedForCurrent
+  );
 }
 
 /**
@@ -393,12 +477,29 @@ export function processTypingKey(
     return { nextState: state, matched: false, completed: true };
   }
 
+  const currentToken = state.tokens[state.tokenIndex];
+
+  // Optional Space acceptance at English word boundaries (neither required nor penalized!)
+  if (rawKey === ' ') {
+    if (isAtWordSpaceBoundary(state)) {
+      return {
+        nextState: {
+          ...state,
+          committedRomaji: state.committedRomaji + ' ',
+          committedKana: state.committedKana + ' ',
+          spaceTypedForCurrent: true,
+        },
+        matched: true,
+        completed: false,
+      };
+    }
+    return { nextState: state, matched: false, completed: false };
+  }
+
   const key = rawKey.toLowerCase();
   if (key.length !== 1 || !/^[a-z0-9'.-]$/.test(key)) {
     return { nextState: state, matched: false, completed: false };
   }
-
-  const currentToken = state.tokens[state.tokenIndex];
 
   // Special case: we already accepted 'n' on an allowSingleN 'ん' token
   if (state.pendingSingleN && currentToken.allowSingleN) {
@@ -414,6 +515,7 @@ export function processTypingKey(
           committedRomaji: state.committedRomaji + state.currentBuffer + key,
           committedKana: state.committedKana + currentToken.kana,
           pendingSingleN: false,
+          spaceTypedForCurrent: false,
           completed: done,
         },
         matched: true,
@@ -441,6 +543,7 @@ export function processTypingKey(
               committedRomaji: afterNCommittedRomaji + key,
               committedKana: afterNCommittedKana + nextToken.kana,
               pendingSingleN: false,
+              spaceTypedForCurrent: false,
               completed: done,
             },
             matched: true,
@@ -456,6 +559,7 @@ export function processTypingKey(
             committedRomaji: afterNCommittedRomaji,
             committedKana: afterNCommittedKana,
             pendingSingleN: Boolean(nextToken.allowSingleN && key === 'n'),
+            spaceTypedForCurrent: false,
             completed: false,
           },
           matched: true,
@@ -471,6 +575,10 @@ export function processTypingKey(
   const candidate = state.currentBuffer + key;
   const exactMatch = currentToken.options.includes(candidate);
   const prefixMatch = currentToken.options.some((opt) => opt.startsWith(candidate));
+  const autoSpacePrefix =
+    currentToken.spaceBefore && !state.spaceTypedForCurrent && state.currentBuffer === ''
+      ? ' '
+      : '';
 
   if (exactMatch) {
     const nextIdx = state.tokenIndex + 1;
@@ -480,9 +588,10 @@ export function processTypingKey(
         ...state,
         tokenIndex: nextIdx,
         currentBuffer: '',
-        committedRomaji: state.committedRomaji + candidate,
-        committedKana: state.committedKana + currentToken.kana,
+        committedRomaji: state.committedRomaji + autoSpacePrefix + candidate,
+        committedKana: state.committedKana + autoSpacePrefix + currentToken.kana,
         pendingSingleN: false,
+        spaceTypedForCurrent: false,
         completed: done,
       },
       matched: true,
@@ -494,8 +603,11 @@ export function processTypingKey(
     return {
       nextState: {
         ...state,
+        committedRomaji: state.committedRomaji + autoSpacePrefix,
+        committedKana: state.committedKana + autoSpacePrefix,
         currentBuffer: candidate,
         pendingSingleN: Boolean(currentToken.allowSingleN && candidate === 'n'),
+        spaceTypedForCurrent: state.spaceTypedForCurrent || Boolean(autoSpacePrefix),
       },
       matched: true,
       completed: false,
@@ -510,7 +622,9 @@ export function processTypingKey(
  */
 export function getDisplayGuide(state: RomajiState): RomajiGuide {
   const totalKanaCount = state.tokens.reduce((sum, t) => sum + t.kana.length, 0);
-  const completedKanaCount = state.committedKana.length;
+  const completedKanaCount = state.tokens
+    .slice(0, state.tokenIndex)
+    .reduce((sum, t) => sum + t.kana.length, 0);
 
   if (state.completed || state.tokenIndex >= state.tokens.length) {
     return {
@@ -536,16 +650,28 @@ export function getDisplayGuide(state: RomajiState): RomajiGuide {
     currentRemaining = '';
   }
 
+  const leadingSpace =
+    currentToken.spaceBefore && !state.spaceTypedForCurrent && state.currentBuffer === ''
+      ? ' '
+      : '';
+
   const futureRomaji = state.tokens
     .slice(state.tokenIndex + 1)
-    .map((t) => (t.allowSingleN ? 'n' : (t.options[0] ?? '')))
+    .map(
+      (t) =>
+        (t.spaceBefore ? ' ' : '') + (t.allowSingleN ? 'n' : (t.options[0] ?? ''))
+    )
     .join('');
 
-  const remainingRomaji = currentRemaining + futureRomaji;
-  const remainingKana = state.tokens
-    .slice(state.tokenIndex)
-    .map((t) => t.kana)
-    .join('');
+  const remainingRomaji = leadingSpace + currentRemaining + futureRomaji;
+  const remainingKana =
+    leadingSpace +
+    state.tokens
+      .slice(state.tokenIndex)
+      .map((t, idx) => (idx > 0 && t.spaceBefore ? ' ' : '') + t.kana)
+      .join('');
+
+  const firstNonSpace = remainingRomaji.trimStart()[0] ?? '';
 
   return {
     typedRomaji: state.committedRomaji + state.currentBuffer,
@@ -554,6 +680,6 @@ export function getDisplayGuide(state: RomajiState): RomajiGuide {
     remainingKana,
     totalKanaCount,
     completedKanaCount,
-    nextExpectedChar: remainingRomaji[0] ?? '',
+    nextExpectedChar: firstNonSpace,
   };
 }

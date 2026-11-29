@@ -8,17 +8,31 @@ import type {
 } from '../types/qa';
 import { normalizeReadingForTyping } from './romajiEngine';
 
+export interface ParseDeckOptions {
+  /** Subject namespace for collision-free card IDs across subjects */
+  subjectId?: string;
+  /** Whether to merge built-in modern history aliases (default: true for history_sogo or unspecified) */
+  includeHistoricalAliases?: boolean;
+}
+
 /**
  * Compute a stable short FNV-1a hex hash so card identity persists across sessions.
+ * When subjectId is provided, returns a namespaced `${subjectId}::qa_<hash>` ID.
  */
-export function stableCardId(question: string, answer: string): string {
+export function stableCardId(
+  question: string,
+  answer: string,
+  subjectId?: string
+): string {
   const input = `${question.trim()}||${answer.trim()}`;
   let hash = 0x811c9dc5;
   for (let i = 0; i < input.length; i += 1) {
     hash ^= input.charCodeAt(i);
     hash = Math.imul(hash, 0x01000193);
   }
-  return `qa_${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  const base = `qa_${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  const ns = subjectId?.trim();
+  return ns ? `${ns}::${base}` : base;
 }
 
 /**
@@ -37,7 +51,8 @@ export function sanitizeFieldText(raw: string): string {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/gi, "'");
   return text.replace(/\s+/g, ' ').trim();
 }
 
@@ -126,7 +141,12 @@ export function parseClozeTemplate(template: string): ClozeSegment[] | null {
  * and consists solely of hiragana, katakana, ASCII alphanumeric, or simple separators.
  */
 export function deriveFallbackReading(answer: string): string {
-  const candidate = answer.trim();
+  // Strip textbook inline alternatives like "[isn't]", "[= I'll]", "[= an umbrella]" from typing target
+  const candidate = answer
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/［[^］]*］/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!candidate) return '';
   const hasKanji = /[\u4E00-\u9FFF\u3400-\u4DBF々]/.test(candidate);
   if (hasKanji) return '';
@@ -137,12 +157,19 @@ export function deriveFallbackReading(answer: string): string {
  * Parse a multi-answer term entry when the answer contains comma-separated items
  * (e.g., "学制、徴兵令、地租改正") and the reading column separates each item with
  * `／`, `/`, `、`, or `|` (or when all items are kana-only and can be derived automatically).
- * Returns undefined for single-answer cards.
+ * Returns undefined for single-answer cards and English sentences containing grammatical commas.
  */
 export function parseAnswerParts(
   answer: string,
   explicitReading: string
 ): AnswerPart[] | undefined {
+  // Do not split English sentences on grammatical commas (e.g., "It's hot today, isn't it?")
+  const hasJapaneseDelimiter = /[、，]/.test(answer);
+  const looksLikeEnglishSentence =
+    !hasJapaneseDelimiter &&
+    (/[a-zA-Z]+\s+[a-zA-Z]+/.test(answer) || /[.?!]$/.test(answer.trim()));
+  if (looksLikeEnglishSentence) return undefined;
+
   const surfaceItems = answer
     .split(/[、,，]/)
     .map((s) => s.trim())
@@ -202,19 +229,26 @@ export function parseTagsColumn(rawTagField: string): ParsedTagMetadata {
   const categories: string[] = [];
   const regions: string[] = [];
   let importance: ImportanceLevel = '標準';
+  const plainTokens: string[] = [];
 
   for (const token of tokens) {
-    if (token.startsWith('授業_')) {
-      const rest = token.slice('授業_'.length);
-      const match = /^(\d+)_(.+)$/.exec(rest);
-      if (match) {
-        lessonNumber = Number.parseInt(match[1], 10);
-        lessonTitle = match[2].replace(/_/g, ' ');
-        lessonId = `lesson_${match[1].padStart(2, '0')}`;
-      } else {
-        lessonTitle = rest.replace(/_/g, ' ');
-        lessonId = `lesson_${rest}`;
-      }
+    const structuredUnitMatch =
+      /^(?:授業|単元|unit|chapter|section|lesson|第)(\d+)(?:回|章|課)?(?:[_:\-](.+))?$/i.exec(
+        token
+      ) ??
+      /^(?:授業|単元|unit|chapter|section|lesson)_(\d+)(?:_(.+))?$/i.exec(token);
+
+    if (structuredUnitMatch) {
+      lessonNumber = Number.parseInt(structuredUnitMatch[1], 10);
+      const rawTitle = structuredUnitMatch[2]?.replace(/_/g, ' ').trim();
+      lessonTitle = rawTitle || `単元${lessonNumber}`;
+      lessonId = `lesson_${String(lessonNumber).padStart(2, '0')}`;
+    } else if (
+      /^(?:授業|単元|unit|chapter)_(.+)$/i.test(token)
+    ) {
+      const rest = token.replace(/^(?:授業|単元|unit|chapter)_/i, '');
+      lessonTitle = rest.replace(/_/g, ' ').trim() || 'その他';
+      lessonId = `lesson_${rest}`;
     } else if (token.startsWith('重要度_')) {
       const val = token.slice('重要度_'.length);
       if (val === '最重要') {
@@ -232,6 +266,29 @@ export function parseTagsColumn(rawTagField: string): ParsedTagMetadata {
       if (category && !categories.includes(category)) {
         categories.push(category);
       }
+    } else if (token === '基本編' || token === '発展編') {
+      if (!categories.includes(token)) {
+        categories.push(token);
+      }
+    } else {
+      plainTokens.push(token);
+    }
+  }
+
+  // Fallback for simple CSV/TSV unit labels like "Unit 1 重要熟語" or "細胞と代謝"
+  if (lessonId === 'unassigned' && plainTokens.length > 0) {
+    const joined = plainTokens.join(' ').trim();
+    const looseNumbered =
+      /^(?:授業|単元|unit|chapter|section|lesson|第)\s*(\d+)(?:回|章|課)?(?:\s*[:：\-]?\s*(.+))?$/i.exec(
+        joined
+      );
+    if (looseNumbered) {
+      lessonNumber = Number.parseInt(looseNumbered[1], 10);
+      lessonTitle = looseNumbered[2]?.trim() || `単元${lessonNumber}`;
+      lessonId = `lesson_${String(lessonNumber).padStart(2, '0')}`;
+    } else if (joined) {
+      lessonTitle = joined;
+      lessonId = `unit_${joined}`;
     }
   }
 
@@ -306,7 +363,8 @@ export const HISTORICAL_ALIAS_MAP: Record<string, AnswerPart[]> = {
 export function resolveCardAliases(
   answer: string,
   primaryReading: string,
-  rawAliasField = ''
+  rawAliasField = '',
+  includeHistoricalAliases = true
 ): AnswerPart[] | undefined {
   const candidates: AnswerPart[] = [];
 
@@ -332,9 +390,11 @@ export function resolveCardAliases(
     }
   }
 
-  const builtin = HISTORICAL_ALIAS_MAP[answer];
-  if (builtin) {
-    candidates.push(...builtin);
+  if (includeHistoricalAliases) {
+    const builtin = HISTORICAL_ALIAS_MAP[answer];
+    if (builtin) {
+      candidates.push(...builtin);
+    }
   }
 
   if (candidates.length === 0) return undefined;
@@ -364,43 +424,120 @@ export function resolveCardAliases(
 }
 
 /**
- * Parse an Anki-style tab-separated Q&A deck into structured, deduplicated cards.
+ * RFC-4180-aware line splitter for TSV/CSV/semicolon files.
+ * Properly keeps commas inside double-quoted fields intact.
+ */
+export function splitDelimitedLine(line: string, separator: string): string[] {
+  if (separator === '\t') {
+    return line.split('\t');
+  }
+  const fields: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          current += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"' && current.trim() === '') {
+      inQuotes = true;
+    } else if (ch === separator) {
+      fields.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  fields.push(current);
+  return fields;
+}
+
+function detectDelimiterFromLines(lines: string[]): string {
+  let tabLines = 0;
+  let commaLines = 0;
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (rawLine.includes('\t')) tabLines += 1;
+    else if (rawLine.includes(',')) commaLines += 1;
+    if (tabLines + commaLines >= 10) break;
+  }
+  if (tabLines === 0 && commaLines > 0) return ',';
+  return '\t';
+}
+
+function isLikelyHeaderRow(question: string, answer: string): boolean {
+  const q = question.trim().toLowerCase();
+  const a = answer.trim().toLowerCase();
+  const qHeaders = new Set(['問題', '問題文', '質問', 'question', 'prompt', 'front', '日本語']);
+  const aHeaders = new Set(['答え', '解答', '正解', 'answer', 'back', '英語', '用語']);
+  return qHeaders.has(q) && aHeaders.has(a);
+}
+
+/**
+ * Parse an Anki-style TSV or standard CSV Q&A deck into structured, deduplicated cards.
  * Column layout:
  *   0: question
  *   1: answer (parentheses automatically stripped)
- *   2: tags (optional)
- *   3: reading (optional hiragana/alphanumeric reading)
+ *   2: tags / unit (optional: 授業_N_Title, 単元_N_Title, Unit_N_Title, or plain unit name)
+ *   3: reading (optional hiragana/alphanumeric reading; auto-derived for kana & English)
  *   4: clozeTemplate (optional [[surface|reading]] markup for long descriptive questions)
  *   5: aliases (optional `表面|よみ` separated by `、` or `;`)
  */
-export function parseAnkiTsv(content: string): ParsedDeckResult {
+export function parseAnkiTsv(
+  content: string,
+  options?: ParseDeckOptions
+): ParsedDeckResult {
   const normalized = content.replace(/^\uFEFF/, '');
   const lines = normalized.split(/\r?\n/);
 
-  let separator = '\t';
-  const cards: QaCard[] = [];
-  const seenKeys = new Set<string>();
-  let duplicateCount = 0;
-  let skippedLines = 0;
-
+  let explicitSeparator: string | null = null;
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
-    if (!trimmed) {
-      continue;
-    }
-
+    if (!trimmed) continue;
     if (trimmed.startsWith('#')) {
       const sepMatch = /^#separator:(.+)$/i.exec(trimmed);
       if (sepMatch) {
         const spec = sepMatch[1].trim().toLowerCase();
-        if (spec === 'tab') separator = '\t';
-        else if (spec === 'comma') separator = ',';
-        else if (spec === 'semicolon') separator = ';';
+        if (spec === 'tab') explicitSeparator = '\t';
+        else if (spec === 'comma') explicitSeparator = ',';
+        else if (spec === 'semicolon') explicitSeparator = ';';
       }
       continue;
     }
+    break;
+  }
 
-    const parts = rawLine.split(separator);
+  const separator = explicitSeparator ?? detectDelimiterFromLines(lines);
+  const subjectId = options?.subjectId?.trim() || undefined;
+  const includeHistoricalAliases =
+    options?.includeHistoricalAliases ??
+    (!subjectId ||
+      subjectId === 'history_sogo/ichimon_ittou' ||
+      subjectId === 'history_sogo');
+
+  const cards: QaCard[] = [];
+  const seenKeys = new Set<string>();
+  let duplicateCount = 0;
+  let skippedLines = 0;
+  let firstDataRowChecked = false;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+
+    const parts = splitDelimitedLine(rawLine, separator);
     if (parts.length < 2) {
       skippedLines += 1;
       continue;
@@ -412,6 +549,13 @@ export function parseAnkiTsv(content: string): ParsedDeckResult {
     if (!question || !answer) {
       skippedLines += 1;
       continue;
+    }
+
+    if (!firstDataRowChecked) {
+      firstDataRowChecked = true;
+      if (isLikelyHeaderRow(question, answer)) {
+        continue;
+      }
     }
 
     const dedupeKey = `${question}||${answer}`;
@@ -450,11 +594,11 @@ export function parseAnkiTsv(content: string): ParsedDeckResult {
 
     const aliases =
       questionType === 'term' && !answerParts
-        ? resolveCardAliases(answer, reading, rawAliases)
+        ? resolveCardAliases(answer, reading, rawAliases, includeHistoricalAliases)
         : undefined;
 
     cards.push({
-      id: stableCardId(question, answer),
+      id: stableCardId(question, answer, subjectId),
       originalIndex: cards.length,
       question,
       answer,
@@ -473,90 +617,43 @@ export function parseAnkiTsv(content: string): ParsedDeckResult {
     });
   }
 
+  // Ensure every deck's units have clean sequential lessonNumbers so per-unit accuracy charts work for ALL subjects
+  const usedNumbers = new Set<number>();
+  for (const card of cards) {
+    if (card.lessonNumber !== null) {
+      usedNumbers.add(card.lessonNumber);
+    }
+  }
+  const unassignedIdToNumber = new Map<string, number>();
+  let nextAutoNum = usedNumbers.size > 0 ? Math.max(...usedNumbers) + 1 : 1;
+  const distinctUnassignedIds = new Set(
+    cards.filter((c) => c.lessonNumber === null).map((c) => c.lessonId)
+  );
+
+  for (const card of cards) {
+    if (card.lessonNumber !== null) continue;
+    let assigned = unassignedIdToNumber.get(card.lessonId);
+    if (assigned === undefined) {
+      while (usedNumbers.has(nextAutoNum)) nextAutoNum += 1;
+      assigned = nextAutoNum;
+      usedNumbers.add(assigned);
+      unassignedIdToNumber.set(card.lessonId, assigned);
+      nextAutoNum += 1;
+    }
+    card.lessonNumber = assigned;
+    if (
+      card.lessonId === 'unassigned' &&
+      distinctUnassignedIds.size === 1 &&
+      usedNumbers.size === 1
+    ) {
+      card.lessonTitle = '全問題';
+      card.lessonId = 'lesson_01';
+    }
+  }
+
   return {
     cards,
     duplicateCount,
     skippedLines,
   };
-}
-
-/**
- * Curated pronunciation fixes for notoriously misread modern history terms
- * on browser Web Speech API and local Japanese TTS engines.
- */
-const HISTORICAL_READING_MAP: [RegExp, string][] = [
-  [/原敬/g, 'はらたかし'],
-  [/寺内正毅/g, 'てらうちまさたけ'],
-  [/大隈重信/g, 'おおくましげのぶ'],
-  [/田中義一/g, 'たなかぎいち'],
-  [/陸奥宗光/g, 'むつむねみつ'],
-  [/小村寿太郎/g, 'こむらじゅたろう'],
-  [/植木枝盛/g, 'うえきえもり'],
-  [/岩倉具視/g, 'いわくらともみ'],
-  [/木戸孝允/g, 'きどたかよし'],
-  [/美濃部達吉/g, 'みのべたつきち'],
-  [/安重根/g, 'アンジュングン'],
-  [/張作霖/g, 'ちょうさくりん'],
-  [/張学良/g, 'ちょうがくりょう'],
-  [/陳独秀/g, 'ちんどくしゅう'],
-  [/袁世凱/g, 'えんせいがい'],
-  [/康有為/g, 'こうゆうい'],
-  [/溥儀/g, 'ふぎ'],
-  [/青島/g, 'チンタオ'],
-  [/膠州湾/g, 'こうしゅうわん'],
-  [/旅順/g, 'りょじゅん'],
-  [/済南事件/g, 'さいなんじけん'],
-  [/浙江財閥/g, 'せっこうざいばつ'],
-  [/易幟/g, 'えきし'],
-  [/西原借款/g, 'にしはらしゃっかん'],
-  [/戊戌の変法/g, 'ぼじゅつのへんぽう'],
-  [/戊戌の政変/g, 'ぼじゅつのせいへん'],
-  [/甲午農民戦争/g, 'こうごのうみんせんそう'],
-  [/遼東半島/g, 'りょうとうはんとう'],
-  [/澎湖諸島/g, 'ほうこしょとう'],
-  [/臥薪嘗胆/g, 'がしんしょうたん'],
-  [/官営八幡製鉄所/g, 'かんえいやはたせいてつじょ'],
-  [/冊封体制/g, 'さくほうたいせい'],
-  [/江華島事件/g, 'こうかとうじけん'],
-  [/青鞜社/g, 'せいとうしゃ'],
-  [/米騒動/g, 'こめそうどう'],
-  [/三・一独立運動/g, 'さんいちどくりつうんどう'],
-  [/五・四運動/g, 'ごしうんどう'],
-  [/武断統治/g, 'ぶだんとうち'],
-  [/武断政治/g, 'ぶだんせいじ'],
-  [/俸給生活者/g, 'ほうきゅうせいかつしゃ'],
-  [/割賦販売/g, 'かっぷはんばい'],
-  [/租借/g, 'そしゃく'],
-  [/独墺同盟/g, 'どくおうどうめい'],
-  [/露土戦争/g, 'ろとせんそう'],
-  [/日清修好条規/g, 'にっしんしゅうこうじょうき'],
-  [/日朝修好条規/g, 'にっちょうしゅうこうじょうき'],
-];
-
-/**
- * Normalize historical punctuation and difficult proper nouns so Japanese
- * Web Speech and local engines read naturally and accurately.
- */
-export function formatTextForSpeech(text: string, naturalCleanup = true): string {
-  if (!naturalCleanup) {
-    return text.trim();
-  }
-
-  let normalized = text
-    .replace(/＝|=/g, '・')
-    .replace(/／|\//g, '、')
-    .replace(/(\d+)\s*[〜～~]\s*(\d+)/g, '$1から$2')
-    .replace(/\s*：\s*/g, ' 対 ')
-    .replace(/[『』「」]/g, '')
-    .replace(/（([^）]+)）/g, '、$1、')
-    .replace(/\(([^)]+)\)/g, '、$1、');
-
-  for (const [pattern, reading] of HISTORICAL_READING_MAP) {
-    normalized = normalized.replace(pattern, reading);
-  }
-
-  return normalized
-    .replace(/、+/g, '、')
-    .replace(/^、|、$/g, '')
-    .trim();
 }

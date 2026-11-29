@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Flame, Play, Trophy, Zap } from 'lucide-react';
+import type { SubjectDeckDefinition } from '../types/qa';
+import { DEFAULT_DECK_ID, formatDeckFullLabel } from '../utils/customDecks';
 import type {
   TypingGameRule,
   TypingProgressStore,
@@ -9,6 +11,8 @@ import type {
 
 interface RankingsStageProps {
   progress: TypingProgressStore;
+  subjects?: SubjectDeckDefinition[];
+  activeSubjectId?: string;
   onStartTyping: () => void;
 }
 
@@ -54,9 +58,11 @@ function getRankAccentClass(rank: TypingRank): string {
 
 export function RankingsStage({
   progress,
+  subjects = [],
   onStartTyping,
 }: RankingsStageProps) {
   const [ruleFilter, setRuleFilter] = useState<RuleFilter>('all');
+  const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [sortMetric, setSortMetric] = useState<SortMetric>('score');
 
   const runs: TypingRunRecord[] = useMemo(
@@ -66,6 +72,10 @@ export function RankingsStage({
 
   const rankedRuns = useMemo(() => {
     const filtered = runs.filter((r) => {
+      if (subjectFilter !== 'all') {
+        const runSubj = r.subjectId ?? DEFAULT_DECK_ID;
+        if (runSubj !== subjectFilter) return false;
+      }
       if (ruleFilter === 'time-60') return r.rule === 'time-60';
       if (ruleFilter === 'standard') return r.rule !== 'time-60';
       return true;
@@ -75,7 +85,7 @@ export function RankingsStage({
       if (sortMetric === 'combo') return b.maxCombo - a.maxCombo || b.score - a.score;
       return b.score - a.score || b.keysPerSec - a.keysPerSec;
     });
-  }, [runs, ruleFilter, sortMetric]);
+  }, [runs, ruleFilter, subjectFilter, sortMetric]);
 
   return (
     <section
@@ -157,6 +167,46 @@ export function RankingsStage({
           </span>
         </div>
       </div>
+
+      {/* Optional Material Filter Row */}
+      {subjects.length > 1 && (
+        <div
+          role="group"
+          aria-label="教材で絞り込み"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          <button
+            type="button"
+            aria-pressed={subjectFilter === 'all'}
+            onClick={() => setSubjectFilter('all')}
+            className={`px-3 py-1.5 min-h-[32px] rounded-lg border text-xs transition-colors whitespace-nowrap ${
+              subjectFilter === 'all'
+                ? 'bg-[#245BDB]/10 dark:bg-[#5B87F5]/18 border-[#245BDB]/40 dark:border-[#5B87F5]/50 text-[#245BDB] dark:text-[#8AB0F8] font-bold'
+                : 'bg-white/80 dark:bg-[#1A1D22] border-[#E8EAE6] dark:border-[#2A2E35] text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
+            }`}
+          >
+            全教材
+          </button>
+          {subjects.map((subj) => {
+            const active = subjectFilter === subj.id;
+            return (
+              <button
+                key={subj.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSubjectFilter(subj.id)}
+                className={`px-3 py-1.5 min-h-[32px] rounded-lg border text-xs transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-[#245BDB]/10 dark:bg-[#5B87F5]/18 border-[#245BDB]/40 dark:border-[#5B87F5]/50 text-[#245BDB] dark:text-[#8AB0F8] font-bold'
+                    : 'bg-white/80 dark:bg-[#1A1D22] border-[#E8EAE6] dark:border-[#2A2E35] text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
+                }`}
+              >
+                {formatDeckFullLabel(subj)}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Filter + Sort Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -294,7 +344,15 @@ export function RankingsStage({
                     <td className="py-3.5 px-2 font-mono text-[#5F6368] dark:text-[#9AA0A6] tabular-nums hidden sm:table-cell">
                       {run.accuracyPct}%
                     </td>
-                    <td className="py-3.5 px-2 text-xs text-[#5F6368] dark:text-[#9AA0A6] max-w-[200px] truncate">
+                    <td className="py-3.5 px-2 text-xs text-[#5F6368] dark:text-[#9AA0A6] max-w-[240px] truncate">
+                      {run.subjectName && (
+                        <>
+                          <span className="font-semibold text-[#245BDB] dark:text-[#8AB0F8]">
+                            {run.subjectName}
+                          </span>
+                          <span className="mx-1 text-[#D1D5CE] dark:text-[#3A404A]">/</span>
+                        </>
+                      )}
                       <span className="font-semibold text-[#202124] dark:text-[#F3F4F2]">
                         {run.rangeSummary}
                       </span>

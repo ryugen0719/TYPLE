@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   cleanAnswerForStudy,
-  formatTextForSpeech,
   parseAnkiTsv,
   parseClozeTemplate,
   parseTagsColumn,
@@ -189,24 +188,5 @@ test('parseAnkiTsv supports optional 6th column custom aliases', () => {
   assert.equal(parsed.cards.length, 1);
   const aliasTexts = (parsed.cards[0].aliases ?? []).map((a) => a.text);
   assert.ok(aliasTexts.includes('NEP'));
-});
-
-test('formatTextForSpeech cleans symbols for natural Japanese TTS', () => {
-  assert.equal(
-    formatTextForSpeech('KKK（クー=クラックス=クラン）'),
-    'KKK、クー・クラックス・クラン'
-  );
-  assert.equal(
-    formatTextForSpeech('1927〜28年、5 ： 5 ： 3'),
-    '1927から28年、5 対 5 対 3'
-  );
-  assert.equal(
-    formatTextForSpeech('KKK（クー=クラックス=クラン）', false),
-    'KKK（クー=クラックス=クラン）'
-  );
-  assert.equal(
-    formatTextForSpeech('原敬内閣と山東省の青島（膠州湾）'),
-    'はらたかし内閣と山東省のチンタオ、こうしゅうわん'
-  );
 });
 

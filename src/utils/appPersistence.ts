@@ -1,9 +1,12 @@
 import type {
   AppMode,
+  CustomDeckRecord,
   FilterState,
+  SubjectScopeState,
   TypingDifficulty,
   TypingQuestionFilter,
 } from '../types/qa';
+import { DEFAULT_SUBJECT_ID, mergeCustomDecks } from './customDecks';
 import {
   createDefaultTypingProgress,
   getCardAccuracyStats,
@@ -16,11 +19,15 @@ import {
   type TypingProgressStore,
 } from './typingProgress';
 
-export const APP_SESSION_STORAGE_KEY = 'kiku_app_session_v1';
+export const APP_SESSION_STORAGE_KEY = 'typle_app_session_v2';
 
 export interface PersistedAppSession {
   version: 1;
   appMode: AppMode;
+  /** Currently active material/deck ID (`${subjectId}/${materialSlug}`) */
+  activeSubjectId: string;
+  /** Remembers the most recently used material ID for each 教科 (`subjectId -> deckId`) */
+  lastDeckBySubject: Record<string, string>;
   selectedLessonIds: string[];
   importance: FilterState['importance'];
   studyCardIndex: number;
@@ -31,6 +38,8 @@ export interface PersistedAppSession {
   typingMemoryRequeue: boolean;
   /** Chronological lesson cursor stored per range+filter key so changing scope preserves position */
   typingCursors: Record<string, number>;
+  /** Per-material saved range, importance filter, and lesson cursors */
+  subjectScopes: Record<string, SubjectScopeState>;
   updatedAt: number;
 }
 
@@ -40,12 +49,15 @@ export interface ProgressBackupBundle {
   exportedAt: string;
   typingProgress: TypingProgressStore;
   session: PersistedAppSession;
+  customDecks?: CustomDeckRecord[];
 }
 
 export function createDefaultAppSession(): PersistedAppSession {
   return {
     version: 1,
     appMode: 'typing',
+    activeSubjectId: DEFAULT_SUBJECT_ID,
+    lastDeckBySubject: {},
     selectedLessonIds: [],
     importance: 'all',
     studyCardIndex: 0,
@@ -55,6 +67,7 @@ export function createDefaultAppSession(): PersistedAppSession {
     typingDifficulty: 'normal',
     typingMemoryRequeue: false,
     typingCursors: {},
+    subjectScopes: {},
     updatedAt: 0,
   };
 }
@@ -71,6 +84,18 @@ export function buildTypingCursorKey(
   return `${scope}|${importance}|${questionFilter}`;
 }
 
+function sanitizeCursorsMap(raw: unknown): Record<string, number> {
+  const result: Record<string, number> = {};
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        result[k] = Math.floor(v);
+      }
+    }
+  }
+  return result;
+}
+
 export function sanitizePersistedSession(raw: unknown): PersistedAppSession {
   const fallback = createDefaultAppSession();
   if (!raw || typeof raw !== 'object') return fallback;
@@ -83,6 +108,11 @@ export function sanitizePersistedSession(raw: unknown): PersistedAppSession {
     obj.appMode === 'rankings'
       ? obj.appMode
       : fallback.appMode;
+
+  const activeSubjectId =
+    typeof obj.activeSubjectId === 'string' && obj.activeSubjectId.trim()
+      ? obj.activeSubjectId.trim()
+      : DEFAULT_SUBJECT_ID;
 
   const selectedLessonIds = Array.isArray(obj.selectedLessonIds)
     ? obj.selectedLessonIds.filter((id): id is string => typeof id === 'string')
@@ -132,13 +162,39 @@ export function sanitizePersistedSession(raw: unknown): PersistedAppSession {
       ? obj.typingMemoryRequeue
       : fallback.typingMemoryRequeue;
 
-  const typingCursors: Record<string, number> = {};
-  if (obj.typingCursors && typeof obj.typingCursors === 'object') {
-    for (const [k, v] of Object.entries(
-      obj.typingCursors as Record<string, unknown>
+  const typingCursors = sanitizeCursorsMap(obj.typingCursors);
+
+  const subjectScopes: Record<string, SubjectScopeState> = {};
+  if (obj.subjectScopes && typeof obj.subjectScopes === 'object') {
+    for (const [subjId, val] of Object.entries(
+      obj.subjectScopes as Record<string, unknown>
     )) {
-      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
-        typingCursors[k] = Math.floor(v);
+      if (!subjId.trim() || !val || typeof val !== 'object') continue;
+      const scopeObj = val as Record<string, unknown>;
+      subjectScopes[subjId] = {
+        selectedLessonIds: Array.isArray(scopeObj.selectedLessonIds)
+          ? scopeObj.selectedLessonIds.filter(
+              (id): id is string => typeof id === 'string'
+            )
+          : [],
+        importance:
+          scopeObj.importance === '最重要' ||
+          scopeObj.importance === '重要' ||
+          scopeObj.importance === 'all'
+            ? scopeObj.importance
+            : 'all',
+        typingCursors: sanitizeCursorsMap(scopeObj.typingCursors),
+      };
+    }
+  }
+
+  const lastDeckBySubject: Record<string, string> = {};
+  if (obj.lastDeckBySubject && typeof obj.lastDeckBySubject === 'object') {
+    for (const [subjId, deckId] of Object.entries(
+      obj.lastDeckBySubject as Record<string, unknown>
+    )) {
+      if (subjId.trim() && typeof deckId === 'string' && deckId.trim()) {
+        lastDeckBySubject[subjId.trim()] = deckId.trim();
       }
     }
   }
@@ -146,6 +202,8 @@ export function sanitizePersistedSession(raw: unknown): PersistedAppSession {
   return {
     version: 1,
     appMode,
+    activeSubjectId,
+    lastDeckBySubject,
     selectedLessonIds,
     importance,
     studyCardIndex,
@@ -155,6 +213,7 @@ export function sanitizePersistedSession(raw: unknown): PersistedAppSession {
     typingDifficulty,
     typingMemoryRequeue,
     typingCursors,
+    subjectScopes,
     updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : 0,
   };
 }
@@ -185,7 +244,8 @@ export function saveAppSession(session: PersistedAppSession): void {
 export function createProgressBackupJson(
   typingProgress: TypingProgressStore,
   session: PersistedAppSession,
-  now: Date = new Date()
+  now: Date = new Date(),
+  customDecks: CustomDeckRecord[] = []
 ): string {
   const bundle: ProgressBackupBundle = {
     app: 'kiku-ichimon-ittou',
@@ -193,6 +253,7 @@ export function createProgressBackupJson(
     exportedAt: now.toISOString(),
     typingProgress,
     session,
+    ...(customDecks.length > 0 ? { customDecks } : {}),
   };
   return JSON.stringify(bundle, null, 2);
 }
@@ -318,11 +379,14 @@ export function parseProgressBackupJson(
   rawJson: string,
   currentProgress: TypingProgressStore,
   currentSession: PersistedAppSession,
-  now: Date = new Date()
+  now: Date = new Date(),
+  currentCustomDecks: CustomDeckRecord[] = []
 ): {
   typingProgress: TypingProgressStore;
   session: PersistedAppSession;
+  customDecks: CustomDeckRecord[];
   restoredCardsCount: number;
+  restoredDecksCount: number;
 } {
   const parsed = JSON.parse(rawJson);
   if (!parsed || typeof parsed !== 'object') {
@@ -356,20 +420,38 @@ export function parseProgressBackupJson(
     incomingStore,
     now
   );
-  const nextSession = parsed.session
+  const sanitizedIncomingSession = parsed.session
+    ? sanitizePersistedSession(parsed.session)
+    : null;
+  const nextSession: PersistedAppSession = sanitizedIncomingSession
     ? {
         ...currentSession,
-        ...sanitizePersistedSession(parsed.session),
+        ...sanitizedIncomingSession,
+        lastDeckBySubject: {
+          ...currentSession.lastDeckBySubject,
+          ...sanitizedIncomingSession.lastDeckBySubject,
+        },
         typingCursors: {
           ...currentSession.typingCursors,
-          ...sanitizePersistedSession(parsed.session).typingCursors,
+          ...sanitizedIncomingSession.typingCursors,
+        },
+        subjectScopes: {
+          ...currentSession.subjectScopes,
+          ...sanitizedIncomingSession.subjectScopes,
         },
       }
     : currentSession;
 
+  const mergedDecks = mergeCustomDecks(currentCustomDecks, parsed.customDecks);
+  const incomingDeckCount = Array.isArray(parsed.customDecks)
+    ? parsed.customDecks.length
+    : 0;
+
   return {
     typingProgress: mergedProgress,
     session: nextSession,
+    customDecks: mergedDecks,
     restoredCardsCount: Object.keys(incomingStore.cardRecords).length,
+    restoredDecksCount: incomingDeckCount,
   };
 }

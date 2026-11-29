@@ -1,0 +1,133 @@
+#separator:tab
+#html:true
+#tags column:3
+早起きすることは健康によい。	Getting up early is good for your health.	基本編 暗唱例文集 第8章_動名詞
+彼の趣味は絵を描くことです。	His hobby is drawing pictures.	基本編 暗唱例文集 第8章_動名詞
+父は土曜日にはゴルフをして（←ゴルフをすることを）楽しんでいます。	My father enjoys playing golf on Saturdays.	基本編 暗唱例文集 第8章_動名詞
+僕はピザを作るのが得意です。	"I&#x27;m good at making pizza."	基本編 暗唱例文集 第8章_動名詞
+会議に間に合わなくてすみません。	"I&#x27;m sorry for not being in time for the meeting."	基本編 暗唱例文集 第8章_動名詞
+ジェーンは（自分が）プロのテニス選手であることを誇りに思っている。	Jane is proud of being a professional tennis player.	基本編 暗唱例文集 第8章_動名詞
+ジェーンは息子がプロのテニス選手であることを誇りに思っている。	"Jane is proud of her son(&#x27;s) being a professional tennis player."	基本編 暗唱例文集 第8章_動名詞
+メグは若いころ看護師であったことを誇りに思っている。	Meg is proud of having been a nurse when she was young.	基本編 暗唱例文集 第8章_動名詞
+だれでも人に叱られるのは嫌いです。	Everyone dislikes being scolded by others.	基本編 暗唱例文集 第8章_動名詞
+その本をもう読み終えたかい。 ートいや、まだなんだ。	Have you finished reading (to read) the book yet? -No, not yet.	基本編 暗唱例文集 第8章_動名詞
+その窓を開けていただけませんか（←その窓を開けるのはおいやでしょうか）。 一はい、かまいませんよ。	Would you mind opening the window? -No, not at all.	基本編 暗唱例文集 第8章_動名詞
+スミス氏はその工場を閉鎖することに決めた。	Mr. Smith decided to close (closing) down the factory.	基本編 暗唱例文集 第8章_動名詞
+私たちは昼食後再び歩き始めた。	We started walking/to walk again after lunch.	基本編 暗唱例文集 第8章_動名詞
+私はその湖で泳ぐのが好きだ。	I like swimming/to swim in the lake.	基本編 暗唱例文集 第8章_動名詞
+私はその本を図書館に返却したのを覚えています。	I remember returning the book to the library.	基本編 暗唱例文集 第8章_動名詞
+その本を忘れずに図書館に返却してください［←返却することを覚えていてください］。	Please remember to return the book to the library.	基本編 暗唱例文集 第8章_動名詞
+私はケイトにメールを送ってみたが、彼女は返事をくれなかった。	"I tried sending an email to Kate, but she didn&#x27;t answer it."	基本編 暗唱例文集 第8章_動名詞
+ケイトにメールを送ろうとしたが、できなかった。	"I tried to send an email to Kate, but I couldn&#x27;t."	基本編 暗唱例文集 第8章_動名詞
+今晩外食しませんか。	How about eating out this evening?	基本編 暗唱例文集 第8章_動名詞
+あなたと再会することを楽しみにしています。	I am looking forward to seeing you again.	基本編 暗唱例文集 第8章_動名詞
+私は満員電車に乗ることに慣れている。	I am used to taking a crowded train.	基本編 暗唱例文集 第8章_動名詞
+イタリア料理を食べたい気分だ。	I feel like eating Italian food.	基本編 暗唱例文集 第8章_動名詞
+その本は2度読む価値がある。	The book is worth reading twice.	基本編 暗唱例文集 第8章_動名詞
+そのネコを見たとたん犬は逃げ出した。	On seeing the cat, the dog ran away.	基本編 暗唱例文集 第8章_動名詞
+その知らせを聞いたとき、私は泣かずにはいられなかった。	I could not help crying when I heard the news.	基本編 暗唱例文集 第8章_動名詞
+彼に助言を求めてもむだだ。	It is no use asking him for advice.	基本編 暗唱例文集 第8章_動名詞
+次に何が起こるかはわからない。	There is no telling what will happen next.	基本編 暗唱例文集 第8章_動名詞
+激しい雨のために私たちは外出できなかった。 ［←激しい雨は私たちが外出するのを妨げた。］	The heavy rain prevented us from going out.	基本編 暗唱例文集 第8章_動名詞
+このコンピュータは修理する必要がある。	This computer needs repairing.	暗唱例文集 発展編 第8章_動名詞
+水を飲んでいる男の子は私の兄（または弟）です。	The boy drinking water is my brother.	基本編 暗唱例文集 第9章_分詞
+この国で話されている言語は何ですか。	What is the language spoken in this country?	基本編 暗唱例文集 第9章_分詞
+私たちは沈む夕日を見ていた。	We were looking at the setting sun.	基本編 暗唱例文集 第9章_分詞
+その幼い女の子は壊れた［←壊された］おもちゃで遊んでいた。	The little girl was playing with a broken toy.	基本編 暗唱例文集 第9章_分詞
+その店は1週間ずっと閉まっていた。	The shop remained closed for a week.	基本編 暗唱例文集 第9章_分詞
+小犬が私のほうに走ってきた。	A little dog came running to me.	基本編 暗唱例文集 第9章_分詞
+そんなに長い間人を待たせるべきではありません。	You should not keep people waiting so long.	基本編 暗唱例文集 第9章_分詞
+見知らぬ人が私の家の周りを歩いているのを見た。	I saw a stranger walking around my house.	基本編 暗唱例文集 第9章_分詞
+君は時計を修理してもらったほうがいいよ。	You should have your watch repaired.	基本編 暗唱例文集 第9章_分詞
+サリーは電車の中で財布を盗まれた。	Sally had her wallet stolen on the train.	基本編 暗唱例文集 第9章_分詞
+あなたの英語は通じますか ［←あなたは自分自身（自分の言いたいこと）を英語で理解されるようにすることができますか］。	Can you make yourself understood in English?	基本編 暗唱例文集 第9章_分詞
+音楽を聴きながら、トムは朝食を作った。	Tom cooked breakfast, listening to music.	基本編 暗唱例文集 第9章_分詞
+かばんからかぎを取り出して、彼女はドアを開けた。	Taking a key out of her bag, she opened the door.	基本編 暗唱例文集 第9章_分詞
+見上げると、空にたくさんの星が見えた。	Looking up, I saw a lot of stars in the sky.	基本編 暗唱例文集 第9章_分詞
+寒く感じたので、彼はコートを着た。	Feeling cold, he put on his coat.	基本編 暗唱例文集 第9章_分詞
+彼の電話番号を知らなかったので、彼女は彼と連絡が取れなかった。	"Not knowing his phone number, she wasn&#x27;t able to contact him."	基本編 暗唱例文集 第9章_分詞
+易しい英語で書かれているので、その本は読みやすい。	Written in simple English, the book is easy to read.	基本編 暗唱例文集 第9章_分詞
+以前その映画を見たことがあったので、私はそれをもう一度見たくはなかった。	"Having seen the movie before, I didn&#x27;t want to see it again."	基本編 暗唱例文集 第9章_分詞
+部屋が暑かったので、私は窓を開けた。	The room being hot, I opened the window.	基本編 暗唱例文集 第9章_分詞
+一般的に言って、日本人は海外旅行が好きである。	Generally speaking, Japanese people like traveling abroad.	基本編 暗唱例文集 第9章_分詞
+ジョージはエンジンをかけたまま車から離れた。	George left his car with the engine running.	暗唱例文集 発展編 第9章_分詞
+ユキは腕組みをして私を待っていた。	Yuki was waiting for me with her arms folded.	暗唱例文集 発展編 第9章_分詞
+アヤはショウタと同じ背の高さだ。	Aya is as tall as Shota.	基本編 暗唱例文集 第10章_比較
+メグは私とちょうど同じくらいの速さで走る。	Meg runs just as fast as I do.	基本編 暗唱例文集 第10章_比較
+トムは彼の母ほど社交的ではない。	Tom is not as [so] sociable as his mother.	基本編 暗唱例文集 第10章_比較
+私はメアリーの3倍の本を持っている。	I have three times as many books as Mary.	基本編 暗唱例文集 第10章_比較
+地球は月より大きい。	The earth is bigger than the moon.	基本編 暗唱例文集 第10章_比較
+ケンタはたいてい私よりも早く学校に来る。	Kenta usually comes to school earlier than I do.	基本編 暗唱例文集 第10章_比較
+今日は昨日よりずっと暖かい。	It is much warmer today than (it was) yesterday.	基本編 暗唱例文集 第10章_比較
+ユキは私よりも2センチ背が高い。	Yuki is two centimeters taller than me.	基本編 暗唱例文集 第10章_比較
+スティーブはその2人の少年のうちで背が低いほうだ。	Steve is the shorter of the two boys.	基本編 暗唱例文集 第10章_比較
+ジャックはクラスで最も背の高い生徒だ。	Jack is the tallest student in his class.	基本編 暗唱例文集 第10章_比較
+ピーターは5人のメンバーの中で一番若い。	Peter is the youngest of the five members.	基本編 暗唱例文集 第10章_比較
+だれが一番速く泳げますか。	Who can swim (the) fastest?	基本編 暗唱例文集 第10章_比較
+彼はそのチームの中でずばぬけて人気のある選手だ。	He is by far the most popular player on the team.	基本編 暗唱例文集 第10章_比較
+これはアジアで2番目に高いビルです。	This is the second tallest building in Asia.	基本編 暗唱例文集 第10章_比較
+ジルは世界で最高のオペラ歌手の1人だ。	Jill is one of the greatest opera singers in the world.	基本編 暗唱例文集 第10章_比較
+ジムほど速く走る生徒は私たちの学校にいません。	No (other) student in our school runs as fast as Jim.	基本編 暗唱例文集 第10章_比較
+ジムより速く走る生徒は私たちの学校にいません。	No (other) student in our school runs faster than Jim.	基本編 暗唱例文集 第10章_比較
+ジムは私たちの学校のどの生徒よりも速く走ります。 →ジムは私たちの学校で一番速く走ります。	Jim runs faster than any other student in our school. →Jim runs (the) fastest in our school.	基本編 暗唱例文集 第10章_比較
+命ほど貴重なものはありません。	Nothing is as [so] precious as life.	基本編 暗唱例文集 第10章_比較
+命より貴重なものはありません。	Nothing is more precious than life.	基本編 暗唱例文集 第10章_比較
+命はほかのどんなものより貴重です。 →命はすべての中で最も貴重なものです。	Life is more precious than anything else. →Life is the most precious thing of all.	基本編 暗唱例文集 第10章_比較
+できるだけ早く宿題を終えます。	"I&#x27;ll finish the homework as soon as possible. →I&#x27;ll finish the homework as soon as I can."	基本編 暗唱例文集 第10章_比較
+グリーン氏は学者というよりはむしろジャーナリストだ。	Mr. Green is not so much a scholar as a journalist.	基本編 暗唱例文集 第10章_比較
+日がますます長くなってきている。	The days are getting longer and longer.	基本編 暗唱例文集 第10章_比較
+一生懸命努力すればするほど、運はついてくる。	The harder you work, the luckier you will be.	基本編 暗唱例文集 第10章_比較
+私はぐっすり眠ったので、それだけいっそう気持ちがいい。	I feel all the better for a good sleep. →I feel all the better because I had a good sleep.	基本編 暗唱例文集 第10章_比較
+その衛星はサッカーボールほどの大きさしかなかった。	The satellite was no bigger than a soccer ball.	基本編 暗唱例文集 第10章_比較
+その仕事に10人しか応募しなかった。	No more than [Only] ten people applied for the job.	基本編 暗唱例文集 第10章_比較
+その仕事に10人も応募した。	No less than [As many as] ten people applied for the job.	基本編 暗唱例文集 第10章_比較
+その仕事にはせいぜい10人が応募した。	Not more than [At most] ten people applied for the job.	基本編 暗唱例文集 第10章_比較
+その仕事には少なくとも10人が応募した。	Not less than [At least] ten people applied for the job.	基本編 暗唱例文集 第10章_比較
+クジラが魚でないのはウマが魚でないのと同様である。	A whale is no more a fish than a horse is (a fish). →A whale is not a fish any more than a horse is (a fish).	基本編 暗唱例文集 第10章_比較
+クジラが哺乳動物なのはウマが哺乳動物であるのと同様である。	A whale is no less a mammal than a horse is (a mammal).	基本編 暗唱例文集 第10章_比較
+このカメラはあれ［あのカメラ］よりも品質が優れている。	This camera is superior to that in quality.	基本編 暗唱例文集 第10章_比較
+僕は君のことを考えているときが一番幸せだ。	"I&#x27;m happiest when I&#x27;m thinking about you."	基本編 暗唱例文集 第10章_比較
+トムはこのクラスの（ほかの）どの生徒にも劣らず熱心に勉強する。	Tom studies as hard as any (other) student in this class.	暗唱例文集 発展編 第10章_比較
+彼は今までにない偉大な作曲家だ。	He is as great a composer as ever lived.	暗唱例文集 発展編 第10章_比較
+どんな力の強い人でもその石は動かせない。	The strongest man cannot move the stone. →Even the strongest man cannot move the stone.	暗唱例文集 発展編 第10章_比較
+私はロシア語を勉強している学生を知っている。	I know a student who is studying Russian.	基本編 暗唱例文集 第11章_関係詞
+Tシャツを着ている少年はボブです。	The boy who is wearing a T-shirt is Bob.	基本編 暗唱例文集 第11章_関係詞
+ジョーンズ博士は多くの人が尊敬する学者です。	Dr. Jones is a scholar (whom) many people respect.	基本編 暗唱例文集 第11章_関係詞
+私には父親が有名な画家である友人がいる。	I have a friend whose father is a famous painter.	基本編 暗唱例文集 第11章_関係詞
+ジムはコンピュータを作る会社に勤めている。	Jim works for a company which [that] makes computers.	基本編 暗唱例文集 第11章_関係詞
+これは父が作った犬小屋です。	This is the doghouse (which [that]) my father made.	基本編 暗唱例文集 第11章_関係詞
+頂上が雪に覆われたあの山を見てごらん。	Look at the mountain whose top is covered with snow.	基本編 暗唱例文集 第11章_関係詞
+これは人間のように歩行できる最小のロボットです。	This is the smallest robot that can walk like a human.	基本編 暗唱例文集 第11章_関係詞
+私があなたにしてあげられることは何もありません。	There is nothing (that) I can do for you.	基本編 暗唱例文集 第11章_関係詞
+ここがケンが生まれた町です。	This is the town Ken was born in.	基本編 暗唱例文集 第11章_関係詞
+ここがケンが生まれた町です。（in whichを使用）	This is the town in which Ken was born.	基本編 暗唱例文集 第11章_関係詞
+ジョンが言ったことは本当だ。	What John said is true.	基本編 暗唱例文集 第11章_関係詞
+手に持っているものを見せてごらんなさい。	Show me what you have in your hand.	基本編 暗唱例文集 第11章_関係詞
+あれがいわゆる介護ロボットだ。	That is what is called a nursing robot.	基本編 暗唱例文集 第11章_関係詞
+私たちの町は10年前（の町）とは違う。	Our town is not what it was ten years ago.	基本編 暗唱例文集 第11章_関係詞
+私たちは道に迷い、さらに悪いことには雨まで降り出した。	We got lost, and what is worse, it began to rain.	基本編 暗唱例文集 第11章_関係詞
+これは私がずっと見たいと思っていた映画です。	This is the movie which I have long wanted to see.	基本編 暗唱例文集 第11章_関係詞
+昨日映画を見ましたが、とても感動的でした。	Yesterday I saw a movie, which was very moving.	基本編 暗唱例文集 第11章_関係詞
+私はそのドアを開けようとしたが、不可能だとわかった。	I tried to open the door, which I found impossible.	基本編 暗唱例文集 第11章_関係詞
+トムはメイが好きだと言っているが、それは本当ではない。	Tom says he likes May, which is not true.	基本編 暗唱例文集 第11章_関係詞
+私は私たちが初めて会った日を覚えています。	I remember the day when we first met.	基本編 暗唱例文集 第11章_関係詞
+これが私の母が働いている店です。	This is the store where my mother works.	基本編 暗唱例文集 第11章_関係詞
+彼が仕事をやめた理由がわかりません。	"I don&#x27;t know the reason why he quit his job."	基本編 暗唱例文集 第11章_関係詞
+このようにして私はその問題を解いた［←これが私がその問題を解いた方法です］。	This is how I solved the problem.	基本編 暗唱例文集 第11章_関係詞
+金曜日は私が最も忙しい日です。	Friday is when I am busiest.	基本編 暗唱例文集 第11章_関係詞
+そこが明日彼のコンサートが開かれる場所です。	"That&#x27;s where his concert will be held tomorrow."	基本編 暗唱例文集 第11章_関係詞
+エミはいつも明るいです。 それが私が彼女を好きな理由です［→そういうわけで私は彼女が好きなんです］。	"Emi is always cheerful. That&#x27;s why I like her."	基本編 暗唱例文集 第11章_関係詞
+私は金沢を訪れ、そこで工芸に興味をもつようになった。	I visited Kanazawa, where I became interested in crafts.	基本編 暗唱例文集 第11章_関係詞
+私たちは夜の12時に帰宅したが、そのとき雨が激しく降り出した。	We got home at midnight, when it began to rain heavily.	基本編 暗唱例文集 第11章_関係詞
+来たい人はだれでも招待してよいです。	You can invite whoever wants to come.	基本編 暗唱例文集 第11章_関係詞
+どれ［どちら］でも好きなものを持っていってかまいません。	You may take whichever you like.	基本編 暗唱例文集 第11章_関係詞
+だれがそう言おうとも、私はそれを信じない。	"Whoever says so, I won&#x27;t believe it."	基本編 暗唱例文集 第11章_関係詞
+何が起ころうとも、ティムは決心を変えないだろう。	"Whatever happens, Tim won&#x27;t change his mind."	基本編 暗唱例文集 第11章_関係詞
+いつでも好きなときに遊びに来てください。	Come and see me whenever you like.	基本編 暗唱例文集 第11章_関係詞
+君の行きたいところならどこへでも連れて行きましょう。	I will take you wherever you want to go.	基本編 暗唱例文集 第11章_関係詞
+あなたはいつ来ても、歓迎されるでしょう。	Whenever you come, you will be welcomed.	基本編 暗唱例文集 第11章_関係詞
+私はどこにいても、あなたのことを思っています。	Wherever I am, I am thinking of you.	基本編 暗唱例文集 第11章_関係詞
+どんなに忙しくても、ジョンは毎日ギターを弾いている。	John plays the guitar every day however busy he is.	基本編 暗唱例文集 第11章_関係詞
+ロボットが家事の大半をやってくれる日が来るでしょう。	The day will come when robots will do most of our housework.	暗唱例文集 発展編 第11章_関係詞
+おじだと私が思った人は見知らぬ人だった。	The man who I thought was my uncle was a stranger.	暗唱例文集 発展編 第11章_関係詞
+必要以上のお金を持ち歩くべきではない。	"You shouldn&#x27;t carry more money than you need."	暗唱例文集 発展編 第11章_関係詞

@@ -3,6 +3,7 @@ import type {
   LessonSummary,
   MasteryStatus,
   QaCard,
+  UnitPrefix,
 } from '../types/qa';
 
 export type MasteryMap = Record<string, MasteryStatus>;
@@ -110,13 +111,29 @@ export function selectLessonRange(
     .map((l) => l.lessonId);
 }
 
+export function formatUnitNoun(unitPrefix: UnitPrefix = '授業'): string {
+  return unitPrefix;
+}
+
+export function formatUnitLabel(
+  lessonNumber: number | null,
+  unitPrefix: UnitPrefix = '授業',
+  fallback = 'その他'
+): string {
+  if (lessonNumber === null) return fallback;
+  if (unitPrefix === '章') return `第${lessonNumber}章`;
+  const spacer = unitPrefix === 'Unit' || unitPrefix === 'Chapter' ? ' ' : '';
+  return `${unitPrefix}${spacer}${lessonNumber}`;
+}
+
 /**
  * Format active lesson tag selection compactly with contiguous run compression
- * (e.g. "全範囲", "授業20", "授業20〜24", "授業20〜22・25").
+ * (e.g. "全範囲", "授業20", "授業20〜24", "Unit 1〜3", "単元1・3").
  */
 export function formatSelectedLessonsSummary(
   selectedLessonIds: string[],
-  lessons: LessonSummary[]
+  lessons: LessonSummary[],
+  unitPrefix: UnitPrefix = '授業'
 ): string {
   if (
     selectedLessonIds.length === 0 ||
@@ -164,7 +181,14 @@ export function formatSelectedLessonsSummary(
     parts.push(item.lessonTitle);
   }
 
-  return numbered.length > 0 ? `授業${parts.join('・')}` : parts.join('・');
+  if (numbered.length > 0) {
+    if (unitPrefix === '章') {
+      return `第${parts.join('・')}章`;
+    }
+    const spacer = unitPrefix === 'Unit' || unitPrefix === 'Chapter' ? ' ' : '';
+    return `${unitPrefix}${spacer}${parts.join('・')}`;
+  }
+  return parts.join('・');
 }
 
 /**

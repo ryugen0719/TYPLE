@@ -48,6 +48,8 @@ export interface TypingRunRecord {
   playedAt: number;
   rule: TypingGameRule;
   rangeSummary: string;
+  subjectId?: string;
+  subjectName?: string;
   score: number;
   rank: TypingRank;
   clearedCount: number;
@@ -1011,6 +1013,8 @@ export function recordRoundStatsToProgress(
     accuracyPct?: number;
     totalAttempted?: number;
     rangeSummary?: string;
+    subjectId?: string;
+    subjectName?: string;
     now?: Date;
   }
 ): RecordRoundSummary {
@@ -1036,6 +1040,8 @@ export function recordRoundStatsToProgress(
             playedAt: now.getTime(),
             rule: params.rule,
             rangeSummary: params.rangeSummary ?? '全範囲',
+            subjectId: params.subjectId,
+            subjectName: params.subjectName,
             score: params.score,
             rank:
               params.rank ??

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
@@ -7,8 +7,20 @@ import {
   Clock,
   Layers,
   Play,
+  Search,
 } from 'lucide-react';
-import type { LessonSummary, QaCard } from '../types/qa';
+import type {
+  LessonSummary,
+  QaCard,
+  SubjectDeckDefinition,
+} from '../types/qa';
+import { formatUnitLabel, formatUnitNoun } from '../utils/studyEngine';
+import { DEFAULT_DECK_ID, formatDeckFullLabel } from '../utils/customDecks';
+import { getAccuracyBarTone } from '../utils/typingCardUtils';
+import {
+  buildCoursePages,
+  matchesCourseQuery,
+} from '../utils/coursePagination';
 import {
   buildDailyStudyHistory,
   buildLessonMasteryBars,
@@ -22,10 +34,16 @@ import {
   type TypingProgressStore,
 } from '../utils/typingProgress';
 import { getAnkiReviewBuckets } from '../utils/ankiSrs';
+import { CoursePageSwitcher } from './CoursePageSwitcher';
+import { SubjectSwitcherBar } from './SubjectSwitcherBar';
 
 interface LearningProgressStageProps {
   allCards: QaCard[];
   lessons: LessonSummary[];
+  subjects?: SubjectDeckDefinition[];
+  activeSubject?: SubjectDeckDefinition;
+  lastDeckBySubject?: Record<string, string>;
+  onSelectSubject?: (subjectId: string) => void;
   progress: TypingProgressStore;
   onStartLesson: (lessonId: string) => void;
   onStartAllRange: () => void;
@@ -35,6 +53,7 @@ interface LearningProgressStageProps {
 type LessonChartMetric = 'accuracy' | 'mastery';
 type ProgressSubTab = 'history' | 'courses';
 type RunFilter = 'all' | 'course' | 'time-60';
+type RunSubjectScope = 'all' | 'active';
 
 const LEVEL_META: {
   level: CardMemoryLevel;
@@ -96,48 +115,37 @@ function formatTimestampShort(epochMs: number): string {
   return `${m}/${day} ${hh}:${mm}`;
 }
 
-function getAccuracyBarTone(pct: number | null): {
-  barClass: string;
-  textClass: string;
-} {
-  if (pct === null) {
-    return {
-      barClass: 'bg-[#E8EAE6] dark:bg-[#2A2E35]',
-      textClass: 'text-[#9AA0A6] dark:text-[#6B7280]',
-    };
-  }
-  if (pct >= 80) {
-    return {
-      barClass: 'bg-[#94D82D] dark:bg-[#C7F36B]',
-      textClass: 'text-[#3D6E0A] dark:text-[#C7F36B]',
-    };
-  }
-  if (pct >= 50) {
-    return {
-      barClass: 'bg-[#245BDB] dark:bg-[#5B87F5]',
-      textClass: 'text-[#245BDB] dark:text-[#8AB0F8]',
-    };
-  }
-  return {
-    barClass: 'bg-[#FF885E] dark:bg-[#FF885E]',
-    textClass: 'text-[#B8421B] dark:text-[#FF885E]',
-  };
-}
-
 export function LearningProgressStage({
   allCards,
   lessons,
+  subjects = [],
+  activeSubject,
+  lastDeckBySubject,
+  onSelectSubject,
   progress,
   onStartLesson,
   onStartAllRange,
   onSwitchToReview,
 }: LearningProgressStageProps) {
+  const unitPrefix = activeSubject?.unitPrefix ?? '授業';
+  const unitNoun = formatUnitNoun(unitPrefix);
   const [chartMetric, setChartMetric] = useState<LessonChartMetric>('accuracy');
   const [activeSubTab, setActiveSubTab] = useState<ProgressSubTab>('history');
   const [runFilter, setRunFilter] = useState<RunFilter>('all');
+  const [runSubjectScope, setRunSubjectScope] = useState<RunSubjectScope>('all');
   const [focusedLessonNumber, setFocusedLessonNumber] = useState<number | null>(
     null
   );
+  const [chartPageIndex, setChartPageIndex] = useState(0);
+  const [showAllBars, setShowAllBars] = useState(false);
+  const [courseSearch, setCourseSearch] = useState('');
+
+  useEffect(() => {
+    setFocusedLessonNumber(null);
+    setChartPageIndex(0);
+    setShowAllBars(false);
+    setCourseSearch('');
+  }, [activeSubject?.id]);
 
   const stats = useMemo(
     () => getRangeMasteryStats(allCards, progress),
@@ -210,13 +218,20 @@ export function LearningProgressStage({
   }, [dailyHistory, progress.dailyGoal]);
 
   const filteredRuns = useMemo(() => {
-    const runs = progress.recentRuns ?? [];
+    let runs = progress.recentRuns ?? [];
+    if (runSubjectScope === 'active' && activeSubject) {
+      runs = runs.filter(
+        (r) =>
+          r.subjectId === activeSubject.id ||
+          (!r.subjectId && activeSubject.id === DEFAULT_DECK_ID)
+      );
+    }
     if (runFilter === 'all') return runs;
     if (runFilter === 'time-60') {
       return runs.filter((r) => r.rule === 'time-60');
     }
     return runs.filter((r) => r.rule !== 'time-60');
-  }, [progress.recentRuns, runFilter]);
+  }, [activeSubject, progress.recentRuns, runFilter, runSubjectScope]);
 
   const lessonByNumber = useMemo(() => {
     const map = new Map<number, LessonSummary>();
@@ -236,6 +251,42 @@ export function LearningProgressStage({
   const practicedLessonCount = useMemo(
     () => lessonBars.filter((b) => b.totalAttempts > 0).length,
     [lessonBars]
+  );
+
+  const unitRangeCaption = useMemo(() => {
+    if (lessonBars.length === 0) return `全${unitNoun}`;
+    const first = lessonBars[0].lessonNumber;
+    const last = lessonBars[lessonBars.length - 1].lessonNumber;
+    if (first === last) return formatUnitLabel(first, unitPrefix);
+    return `${formatUnitLabel(first, unitPrefix)}〜${formatUnitLabel(last, unitPrefix)}`;
+  }, [lessonBars, unitNoun, unitPrefix]);
+
+  const useChartPagination = lessonBars.length > 16;
+  const chartPages = useMemo(
+    () =>
+      useChartPagination
+        ? buildCoursePages(lessonBars, 12, unitPrefix)
+        : [],
+    [lessonBars, unitPrefix, useChartPagination]
+  );
+  const safeChartPageIndex = Math.max(
+    0,
+    Math.min(Math.max(0, chartPages.length - 1), chartPageIndex)
+  );
+  const canShowPanoramicAll = useChartPagination && lessonBars.length <= 24;
+  const isShowingAllBars =
+    !useChartPagination || (canShowPanoramicAll && showAllBars);
+  const visibleChartBars = isShowingAllBars
+    ? lessonBars
+    : chartPages[safeChartPageIndex]?.items ?? lessonBars;
+  const useScrollableBars = visibleChartBars.length > 15;
+
+  const filteredDetailBars = useMemo(
+    () =>
+      lessonBars.filter((bar) =>
+        matchesCourseQuery(bar, courseSearch, unitPrefix)
+      ),
+    [lessonBars, courseSearch, unitPrefix]
   );
 
   return (
@@ -275,6 +326,20 @@ export function LearningProgressStage({
           </button>
         </div>
       </div>
+
+      {/* Subject & Material Switcher Strip (Per-material unit progress, global daily history) */}
+      {subjects.length > 0 && onSelectSubject && (
+        <SubjectSwitcherBar
+          subjects={subjects}
+          activeSubjectId={activeSubject?.id ?? ''}
+          lastDeckBySubject={lastDeckBySubject}
+          onSelectSubject={onSelectSubject}
+          variant="compact"
+          testIdPrefix="progress"
+          ariaLabel="進捗を表示する教科"
+          className="-mt-4"
+        />
+      )}
 
       {/* Unboxed 4-Metric KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 py-6 border-y border-[#E8EAE6] dark:border-[#2A2E35]">
@@ -366,13 +431,14 @@ export function LearningProgressStage({
                 aria-hidden="true"
               />
               <h2 className="font-display text-base font-bold text-[#202124] dark:text-[#F3F4F2]">
+                {activeSubject ? `${formatDeckFullLabel(activeSubject)} · ` : ''}
                 {chartMetric === 'accuracy'
-                  ? '授業別の正答率グラフ'
-                  : '授業別の定着率グラフ'}
+                  ? `${unitNoun}別の正答率グラフ`
+                  : `${unitNoun}別の定着率グラフ`}
               </h2>
             </div>
             <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
-              「全範囲」で演習した問題も、該当する授業（第20〜33回）ごとに自動集計されます。棒をクリックするとその授業を開始できます。
+              「全範囲」で演習した問題も、該当する{unitNoun}（{unitRangeCaption}）ごとに自動集計されます。棒をクリックするとその{unitNoun}を開始できます。
             </p>
           </div>
 
@@ -412,6 +478,30 @@ export function LearningProgressStage({
           </div>
         </div>
 
+        {/* Range Page Switcher for Multi-Course Decks (17+ courses) */}
+        {useChartPagination && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <CoursePageSwitcher
+              pages={chartPages}
+              activePageIndex={safeChartPageIndex}
+              onChangePage={(idx) => {
+                setShowAllBars(false);
+                setChartPageIndex(idx);
+              }}
+              showAllOption={canShowPanoramicAll}
+              isAllActive={isShowingAllBars}
+              onSelectAll={() => setShowAllBars(true)}
+              allLabel={`全${lessonBars.length}${unitNoun}`}
+              testIdPrefix="progress-chart"
+              ariaLabel={`${unitNoun}別グラフの表示範囲`}
+            />
+            <span className="font-mono text-[11px] text-[#5F6368] dark:text-[#9AA0A6] tabular-nums">
+              表示中：{visibleChartBars.length} / 全{lessonBars.length}
+              {unitNoun}
+            </span>
+          </div>
+        )}
+
         {/* Interactive Chart Canvas with Dedicated Left Y-Axis Gutter */}
         <div className="pt-2 pb-1">
           <div className="grid grid-cols-[28px_1fr] sm:grid-cols-[34px_1fr] gap-1.5 sm:gap-2 items-end">
@@ -426,43 +516,54 @@ export function LearningProgressStage({
             </div>
 
             {/* Plot Area */}
-            <div className="relative pt-5">
-              {/* Subtle Horizontal Reference Lines (100% / 50% / 0%) */}
+            <div className={useScrollableBars ? 'overflow-x-auto pb-1 min-w-0' : 'min-w-0'}>
               <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-5 h-36 flex flex-col justify-between"
+                className="relative pt-5"
+                style={
+                  useScrollableBars
+                    ? { minWidth: `${visibleChartBars.length * 30}px` }
+                    : undefined
+                }
               >
-                <div className="border-t border-dashed border-[#E8EAE6] dark:border-[#2A2E35]" />
-                <div className="border-t border-dashed border-[#E8EAE6]/80 dark:border-[#2A2E35]/80" />
-                <div className="border-t border-[#E8EAE6] dark:border-[#2A2E35]" />
-              </div>
+                {/* Subtle Horizontal Reference Lines (100% / 50% / 0%) */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-5 h-36 flex flex-col justify-between"
+                >
+                  <div className="border-t border-dashed border-[#E8EAE6] dark:border-[#2A2E35]" />
+                  <div className="border-t border-dashed border-[#E8EAE6]/80 dark:border-[#2A2E35]/80" />
+                  <div className="border-t border-[#E8EAE6] dark:border-[#2A2E35]" />
+                </div>
 
-              {/* 14 Vertical Lesson Bars (fits cleanly on both desktop & 390px mobile) */}
-              <div
-                className="relative z-10 grid gap-0.5 sm:gap-2"
-                style={{
-                  gridTemplateColumns: `repeat(${Math.max(1, lessonBars.length)}, minmax(0, 1fr))`,
-                }}
-              >
-                {lessonBars.map((bar) => {
-                  const lessonObj = lessonByNumber.get(bar.lessonNumber);
-                  const valuePct =
-                    chartMetric === 'accuracy'
-                      ? bar.accuracyPercent
-                      : bar.masteredPercent;
-                  const isUntouched =
-                    chartMetric === 'accuracy'
-                      ? bar.accuracyPercent === null
-                      : bar.attemptedCards === 0;
-                  const heightPct =
-                    valuePct === null ? 0 : Math.max(valuePct > 0 ? 8 : 4, valuePct);
-                  const tone = getAccuracyBarTone(isUntouched ? null : valuePct);
-                  const isFocused = focusedLessonNumber === bar.lessonNumber;
+                {/* Vertical Unit Bars */}
+                <div
+                  className="relative z-10 grid gap-0.5 sm:gap-1.5"
+                  style={{
+                    gridTemplateColumns: useScrollableBars
+                      ? `repeat(${Math.max(1, visibleChartBars.length)}, minmax(26px, 1fr))`
+                      : `repeat(${Math.max(1, visibleChartBars.length)}, minmax(0, 1fr))`,
+                  }}
+                >
+                  {visibleChartBars.map((bar) => {
+                    const lessonObj = lessonByNumber.get(bar.lessonNumber);
+                    const valuePct =
+                      chartMetric === 'accuracy'
+                        ? bar.accuracyPercent
+                        : bar.masteredPercent;
+                    const isUntouched =
+                      chartMetric === 'accuracy'
+                        ? bar.accuracyPercent === null
+                        : bar.attemptedCards === 0;
+                    const heightPct =
+                      valuePct === null ? 0 : Math.max(valuePct > 0 ? 8 : 4, valuePct);
+                    const tone = getAccuracyBarTone(isUntouched ? null : valuePct);
+                    const isFocused = focusedLessonNumber === bar.lessonNumber;
+                    const unitLabel = formatUnitLabel(bar.lessonNumber, unitPrefix);
 
-                  const ariaText =
-                    bar.accuracyPercent !== null
-                      ? `授業${bar.lessonNumber} ${bar.lessonTitle}：正答率 ${bar.accuracyPercent}%、定着率 ${bar.masteredPercent}%（${bar.cleanAnswers}/${bar.totalAttempts}回）`
-                      : `授業${bar.lessonNumber} ${bar.lessonTitle}：未演習`;
+                    const ariaText =
+                      bar.accuracyPercent !== null
+                        ? `${unitLabel} ${bar.lessonTitle}：正答率 ${bar.accuracyPercent}%、定着率 ${bar.masteredPercent}%（${bar.cleanAnswers}/${bar.totalAttempts}回）`
+                        : `${unitLabel} ${bar.lessonTitle}：未演習`;
 
                   return (
                     <button
@@ -517,6 +618,7 @@ export function LearningProgressStage({
                     </button>
                   );
                 })}
+                </div>
               </div>
             </div>
           </div>
@@ -547,7 +649,8 @@ export function LearningProgressStage({
             {focusedLessonBar ? (
               <span>
                 <strong className="font-sans text-[#202124] dark:text-[#F3F4F2]">
-                  授業{focusedLessonBar.lessonNumber} {focusedLessonBar.lessonTitle}
+                  {formatUnitLabel(focusedLessonBar.lessonNumber, unitPrefix)}{' '}
+                  {focusedLessonBar.lessonTitle}
                 </strong>
                 {' · '}
                 {focusedLessonBar.accuracyPercent !== null
@@ -555,7 +658,7 @@ export function LearningProgressStage({
                   : `未演習（全${focusedLessonBar.total}問）`}
               </span>
             ) : (
-              <span>横軸：授業番号（第20〜33回）</span>
+              <span>横軸：{unitNoun}番号（{unitRangeCaption}）</span>
             )}
           </div>
         </div>
@@ -632,6 +735,9 @@ export function LearningProgressStage({
                   <h2 className="font-display text-sm font-bold text-[#202124] dark:text-[#F3F4F2]">
                     直近14日間の学習履歴
                   </h2>
+                  <span className="text-[11px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                    （全科目合算）
+                  </span>
                 </div>
                 <div className="flex items-center gap-4 font-mono text-xs text-[#5F6368] dark:text-[#9AA0A6] tabular-nums">
                   <span>
@@ -744,27 +850,61 @@ export function LearningProgressStage({
                     セッション履歴
                   </h2>
                 </div>
-                <div className="flex items-center gap-1.5 text-xs">
-                  {(
-                    [
-                      { id: 'all', label: 'すべて' },
-                      { id: 'course', label: 'コース演習' },
-                      { id: 'time-60', label: '60秒演習' },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setRunFilter(f.id)}
-                      className={`px-2.5 py-1 rounded-lg font-semibold transition-colors ${
-                        runFilter === f.id
-                          ? 'bg-[#202124] text-white dark:bg-[#F3F4F2] dark:text-[#121417]'
-                          : 'text-[#5F6368] hover:text-[#202124] dark:text-[#9AA0A6] dark:hover:text-[#F3F4F2]'
-                      }`}
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {subjects.length > 1 && activeSubject && (
+                    <div
+                      role="group"
+                      aria-label="セッション履歴の科目絞込"
+                      className="inline-flex items-center gap-1 pr-2 border-r border-[#E8EAE6] dark:border-[#2A2E35]"
                     >
-                      {f.label}
-                    </button>
-                  ))}
+                      <button
+                        type="button"
+                        data-testid="session-scope-all"
+                        onClick={() => setRunSubjectScope('all')}
+                        className={`px-2 py-1 rounded-md font-semibold transition-colors ${
+                          runSubjectScope === 'all'
+                            ? 'bg-[#245BDB]/12 text-[#245BDB] dark:bg-[#5B87F5]/20 dark:text-[#8AB0F8]'
+                            : 'text-[#5F6368] hover:text-[#202124] dark:text-[#9AA0A6] dark:hover:text-[#F3F4F2]'
+                        }`}
+                      >
+                        全科目
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="session-scope-active"
+                        onClick={() => setRunSubjectScope('active')}
+                        className={`px-2 py-1 rounded-md font-semibold transition-colors ${
+                          runSubjectScope === 'active'
+                            ? 'bg-[#245BDB]/12 text-[#245BDB] dark:bg-[#5B87F5]/20 dark:text-[#8AB0F8]'
+                            : 'text-[#5F6368] hover:text-[#202124] dark:text-[#9AA0A6] dark:hover:text-[#F3F4F2]'
+                        }`}
+                      >
+                        {formatDeckFullLabel(activeSubject)}のみ
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: 'すべて' },
+                        { id: 'course', label: 'コース演習' },
+                        { id: 'time-60', label: '60秒演習' },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setRunFilter(f.id)}
+                        className={`px-2.5 py-1 rounded-lg font-semibold transition-colors ${
+                          runFilter === f.id
+                            ? 'bg-[#202124] text-white dark:bg-[#F3F4F2] dark:text-[#121417]'
+                            : 'text-[#5F6368] hover:text-[#202124] dark:text-[#9AA0A6] dark:hover:text-[#F3F4F2]'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
@@ -799,6 +939,11 @@ export function LearningProgressStage({
                         </span>
                         <div className="min-w-0">
                           <p className="font-bold text-[#202124] dark:text-[#F3F4F2] truncate">
+                            {run.subjectName && (
+                              <span className="mr-1.5 text-[11px] font-semibold text-[#245BDB] dark:text-[#8AB0F8]">
+                                [{run.subjectName}]
+                              </span>
+                            )}
                             {run.rangeSummary}
                             <span className="ml-1.5 font-normal text-[11px] sm:text-xs text-[#5F6368] dark:text-[#9AA0A6]">
                               {formatRuleLabel(run.rule)}
@@ -880,9 +1025,9 @@ export function LearningProgressStage({
                         className="w-full py-3 px-2 flex items-center justify-between gap-4 text-left hover:bg-white/80 dark:hover:bg-[#1A1D22] transition-colors group"
                       >
                         <div className="min-w-0 flex items-center gap-3">
-                          <span className="font-mono text-[11px] font-bold text-[#5F6368] dark:text-[#9AA0A6] w-11 shrink-0 tabular-nums">
+                          <span className="font-mono text-[11px] font-bold text-[#5F6368] dark:text-[#9AA0A6] min-w-[3.2rem] shrink-0 tabular-nums">
                             {item.card.lessonNumber !== null
-                              ? `授業${item.card.lessonNumber}`
+                              ? formatUnitLabel(item.card.lessonNumber, unitPrefix)
                               : '教材'}
                           </span>
                           <div className="min-w-0">
@@ -997,85 +1142,110 @@ export function LearningProgressStage({
             </div>
 
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <h2 className="font-display text-sm font-bold text-[#202124] dark:text-[#F3F4F2]">
-                  授業コース別の正答率・定着度
+                  {unitNoun}コース別の正答率・定着度
                 </h2>
-                <span className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
-                  クリックでコースを開始
-                </span>
+                <div className="flex items-center gap-3">
+                  {lessonBars.length > 14 && (
+                    <div className="relative">
+                      <Search
+                        className="w-3.5 h-3.5 text-[#9AA0A6] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="search"
+                        value={courseSearch}
+                        onChange={(e) => setCourseSearch(e.target.value)}
+                        data-testid="progress-course-search"
+                        aria-label={`${unitNoun}名・番号で絞り込み`}
+                        placeholder={`${unitNoun}名・番号で検索`}
+                        className="pl-8 pr-3 py-1.5 w-44 sm:w-52 rounded-lg border border-[#E8EAE6] dark:border-[#2A2E35] bg-white dark:bg-[#1A1D22] text-xs text-[#202124] dark:text-[#F3F4F2] placeholder:text-[#9AA0A6] focus:outline-none focus:ring-2 focus:ring-[#245BDB] dark:focus:ring-[#5B87F5]"
+                      />
+                    </div>
+                  )}
+                  <span className="text-xs text-[#5F6368] dark:text-[#9AA0A6] hidden sm:inline whitespace-nowrap">
+                    クリックでコースを開始
+                  </span>
+                </div>
               </div>
 
-              <div className="divide-y divide-[#E8EAE6] dark:divide-[#2A2E35] border-y border-[#E8EAE6] dark:border-[#2A2E35]">
-                {lessonBars.map((bar) => {
-                  const lessonObj = lessonByNumber.get(bar.lessonNumber);
-                  const isCompleted = bar.total > 0 && bar.mastered >= bar.total;
-                  const accTone = getAccuracyBarTone(bar.accuracyPercent);
-                  return (
-                    <button
-                      key={bar.lessonNumber}
-                      type="button"
-                      data-testid={`progress-course-row-${bar.lessonNumber}`}
-                      onClick={() => lessonObj && onStartLesson(lessonObj.lessonId)}
-                      className="w-full py-3.5 px-2 flex items-center justify-between gap-4 text-left hover:bg-white/80 dark:hover:bg-[#1A1D22] transition-colors group"
-                    >
-                      <div className="min-w-0 flex items-center gap-3.5">
-                        <span
-                          className={`font-mono text-xs font-bold tabular-nums w-12 shrink-0 ${
-                            isCompleted
-                              ? 'text-[#3D6E0A] dark:text-[#C7F36B]'
-                              : 'text-[#5F6368] dark:text-[#9AA0A6]'
-                          }`}
-                        >
-                          授業{bar.lessonNumber}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="font-reading text-sm font-bold text-[#202124] dark:text-[#F3F4F2] truncate group-hover:text-[#245BDB] dark:group-hover:text-[#5B87F5] transition-colors">
-                            {bar.lessonTitle}
-                          </p>
-                          <div className="mt-1.5 w-36 sm:w-52 h-1.5 rounded-full bg-[#E8EAE6] dark:bg-[#2A2E35] overflow-hidden relative">
-                            {bar.touchedPercent > 0 && (
-                              <div
-                                className="absolute inset-y-0 left-0 bg-[#91B0F4] dark:bg-[#3B5CA8]"
-                                style={{ width: `${bar.touchedPercent}%` }}
-                              />
-                            )}
-                            {bar.masteredPercent > 0 && (
-                              <div
-                                className="absolute inset-y-0 left-0 bg-[#94D82D] dark:bg-[#C7F36B]"
-                                style={{ width: `${bar.masteredPercent}%` }}
-                              />
-                            )}
+              {filteredDetailBars.length === 0 ? (
+                <div className="py-8 px-4 text-center rounded-2xl border border-dashed border-[#E8EAE6] dark:border-[#2A2E35] text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+                  「{courseSearch}」に一致する{unitNoun}が見つかりませんでした。
+                </div>
+              ) : (
+                <div className="divide-y divide-[#E8EAE6] dark:divide-[#2A2E35] border-y border-[#E8EAE6] dark:border-[#2A2E35]">
+                  {filteredDetailBars.map((bar) => {
+                    const lessonObj = lessonByNumber.get(bar.lessonNumber);
+                    const isCompleted = bar.total > 0 && bar.mastered >= bar.total;
+                    const accTone = getAccuracyBarTone(bar.accuracyPercent);
+                    return (
+                      <button
+                        key={bar.lessonNumber}
+                        type="button"
+                        data-testid={`progress-course-row-${bar.lessonNumber}`}
+                        onClick={() => lessonObj && onStartLesson(lessonObj.lessonId)}
+                        className="w-full py-3.5 px-2 flex items-center justify-between gap-4 text-left hover:bg-white/80 dark:hover:bg-[#1A1D22] transition-colors group"
+                      >
+                        <div className="min-w-0 flex items-center gap-3.5">
+                          <span
+                            className={`font-mono text-xs font-bold tabular-nums min-w-[3.4rem] shrink-0 ${
+                              isCompleted
+                                ? 'text-[#3D6E0A] dark:text-[#C7F36B]'
+                                : 'text-[#5F6368] dark:text-[#9AA0A6]'
+                            }`}
+                          >
+                            {formatUnitLabel(bar.lessonNumber, unitPrefix)}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-reading text-sm font-bold text-[#202124] dark:text-[#F3F4F2] truncate group-hover:text-[#245BDB] dark:group-hover:text-[#5B87F5] transition-colors">
+                              {bar.lessonTitle}
+                            </p>
+                            <div className="mt-1.5 w-36 sm:w-52 h-1.5 rounded-full bg-[#E8EAE6] dark:bg-[#2A2E35] overflow-hidden relative">
+                              {bar.touchedPercent > 0 && (
+                                <div
+                                  className="absolute inset-y-0 left-0 bg-[#91B0F4] dark:bg-[#3B5CA8]"
+                                  style={{ width: `${bar.touchedPercent}%` }}
+                                />
+                              )}
+                              {bar.masteredPercent > 0 && (
+                                <div
+                                  className="absolute inset-y-0 left-0 bg-[#94D82D] dark:bg-[#C7F36B]"
+                                  style={{ width: `${bar.masteredPercent}%` }}
+                                />
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="flex items-center gap-4 shrink-0">
-                        <div className="text-right font-mono tabular-nums">
-                          <span className={`block text-xs font-bold ${accTone.textClass}`}>
-                            {bar.accuracyPercent !== null
-                              ? `正答率 ${bar.accuracyPercent}%`
-                              : '未演習'}
-                          </span>
-                          <span className="block text-[11px] text-[#5F6368] dark:text-[#9AA0A6]">
-                            定着 {bar.mastered}/{bar.total}問
-                          </span>
+                        <div className="flex items-center gap-4 shrink-0">
+                          <div className="text-right font-mono tabular-nums">
+                            <span className={`block text-xs font-bold ${accTone.textClass}`}>
+                              {bar.accuracyPercent !== null
+                                ? `正答率 ${bar.accuracyPercent}%`
+                                : '未演習'}
+                            </span>
+                            <span className="block text-[11px] text-[#5F6368] dark:text-[#9AA0A6]">
+                              定着 {bar.mastered}/{bar.total}問
+                            </span>
+                          </div>
+                          {isCompleted ? (
+                            <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-[#C7F36B] text-[#1F3506]">
+                              <Check className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
+                            </span>
+                          ) : (
+                            <ArrowRight
+                              className="w-4 h-4 text-[#9AA0A6] group-hover:text-[#245BDB] dark:group-hover:text-[#5B87F5] group-hover:translate-x-0.5 transition-all"
+                              aria-hidden="true"
+                            />
+                          )}
                         </div>
-                        {isCompleted ? (
-                          <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-[#C7F36B] text-[#1F3506]">
-                            <Check className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
-                          </span>
-                        ) : (
-                          <ArrowRight
-                            className="w-4 h-4 text-[#9AA0A6] group-hover:text-[#245BDB] dark:group-hover:text-[#5B87F5] group-hover:translate-x-0.5 transition-all"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}

@@ -4,6 +4,7 @@ import { BookOpen, Keyboard, ShieldCheck, X } from 'lucide-react';
 interface EducationalGuideModalProps {
   isOpen: boolean;
   onClose: () => void;
+  subjectName?: string;
   totalCards: number;
   lessonCount: number;
 }
@@ -11,6 +12,7 @@ interface EducationalGuideModalProps {
 export function EducationalGuideModal({
   isOpen,
   onClose,
+  subjectName = '歴史総合',
   totalCards,
   lessonCount,
 }: EducationalGuideModalProps) {
@@ -76,34 +78,35 @@ export function EducationalGuideModal({
             </div>
             <p className="font-reading text-[#3C4043] dark:text-[#C4C7CE]">
               <strong>TYPLE（タイプル）</strong>は、中学生・高校生の定期考査対策や大学入試の基礎固めを目的とした
-              <strong>高等学校「歴史総合」対応の無料Web学習教材</strong>です。近現代史の重要用語・穴埋め問題（全
+              <strong>複数科目対応の無料Web学習教材</strong>です。内蔵の「歴史総合」「英語（暗唱例文集）」に加え、CSV/TSVインポートやアプリ内エディタで理科・古文・英単語などの独自単元を追加でき、現在表示中の「
+              <strong>{subjectName}</strong>」（全
               <span className="font-mono font-semibold tabular-nums">
-                {lessonCount > 0 ? lessonCount : 14}
+                {lessonCount}
               </span>
               単元・
               <span className="font-mono font-semibold tabular-nums">
-                {totalCards > 0 ? totalCards : 289}
+                {totalCards}
               </span>
-              問）を、キーボード入力による能動的想起（アクティブリコール）と間隔反復復習で効率よく定着させます。
+              問）をキーボード入力による能動的想起（アクティブリコール）と間隔反復復習で効率よく定着させます。
             </p>
             <ul className="space-y-1.5 pl-4 list-disc text-xs sm:text-sm text-[#5F6368] dark:text-[#9AA0A6]">
               <li>
                 <strong className="text-[#202124] dark:text-[#F3F4F2]">
-                  単元別の正答率・定着管理：
+                  科目別・単元別の正答率・定着管理：
                 </strong>
-                「全範囲」で横断的に演習した場合でも、回答結果は各問題が属する授業単元ごとに自動で集計され、棒グラフで正答率・定着度を確認できます。
+                「全範囲」で横断的に演習した場合でも、回答結果は各問題が属する単元・章ごとに自動で集計され、棒グラフで正答率・定着度を確認できます。
               </li>
               <li>
                 <strong className="text-[#202124] dark:text-[#F3F4F2]">
-                  間隔反復（Anki式）復習と学習履歴：
+                  間隔反復（Anki式）復習と全科目合算の学習履歴：
                 </strong>
-                ヒント表示やスキップした問題のみを復習リストへ整理し、日別の学習履歴・セッション記録から日々の積み上げを可視化します（1〜2文字の軽微な誤タイプは記憶ミスに計上されません）。
+                単元進捗と復習キューは科目別に管理しつつ、日別の学習量や連続学習日数は全科目合算で可視化されます（1〜2文字の軽微な誤タイプは記憶ミスに計上されません）。
               </li>
               <li>
                 <strong className="text-[#202124] dark:text-[#F3F4F2]">
-                  別名・標準／ハイレベル対応：
+                  日本語ローマ字・英語センテンス両対応＆自作教材作成：
                 </strong>
-                歴史用語に複数の呼称（別名）がある場合、通常モードではいずれかの解答、ハイレベルモードでは両方の解答で理解を深められます。
+                日本語の一問一答・穴埋めに加え、英語の語間スペース入力や自作CSV/TSV教材の取り込みにも対応しています。
               </li>
             </ul>
           </section>
@@ -191,7 +194,7 @@ export function EducationalGuideModal({
         {/* Footer */}
         <div className="px-6 py-3.5 border-t border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5]/70 dark:bg-[#121417]/60 flex items-center justify-between gap-4 shrink-0">
           <span className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
-            区分：教育・学習支援（高等学校「歴史総合」）
+            区分：教育・学習支援（複数科目対応・{subjectName}）
           </span>
           <button
             type="button"
