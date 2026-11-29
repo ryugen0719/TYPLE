@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
+  FolderKanban,
   Moon,
   Plus,
   Search,
@@ -14,6 +15,7 @@ import type {
   AudioSettings,
   FilterState,
   LessonSummary,
+  MaterialSource,
   UnitPrefix,
 } from '../types/qa';
 import {
@@ -42,6 +44,7 @@ interface SettingsDrawerProps {
   totalCount: number;
   deckLabel: string;
   isCustomDeck: boolean;
+  onOpenMaterials?: (initialTab?: MaterialSource) => void;
   onOpenDeckStudio: (tab?: 'editor' | 'import') => void;
   onEditActiveCustomDeck?: () => void;
   totalClearedCount: number;
@@ -74,6 +77,7 @@ export function SettingsDrawer({
   totalCount,
   deckLabel,
   isCustomDeck,
+  onOpenMaterials,
   onOpenDeckStudio,
   onEditActiveCustomDeck,
   totalClearedCount,
@@ -623,6 +627,20 @@ export function SettingsDrawer({
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
+              {onOpenMaterials && (
+                <button
+                  type="button"
+                  data-testid="settings-open-materials-btn"
+                  onClick={() => {
+                    onClose();
+                    onOpenMaterials(isCustomDeck ? 'custom' : 'builtin');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[32px] rounded-lg border border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5] dark:bg-[#121417] text-xs font-semibold text-[#202124] dark:text-[#F3F4F2] hover:border-[#245BDB] dark:hover:border-[#5B87F5] transition-colors whitespace-nowrap"
+                >
+                  <FolderKanban className="w-3.5 h-3.5 text-[#245BDB] dark:text-[#5B87F5]" aria-hidden="true" />
+                  <span>教材管理を開く</span>
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="settings-open-deck-studio-btn"

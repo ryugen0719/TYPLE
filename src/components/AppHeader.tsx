@@ -48,6 +48,12 @@ export function AppHeader({
       desktopTestId: 'mode-rankings',
       mobileTestId: 'mobile-mode-rankings',
     },
+    {
+      id: 'materials',
+      label: '教材管理',
+      desktopTestId: 'mode-materials',
+      mobileTestId: 'mobile-mode-materials',
+    },
   ];
 
   return (
@@ -65,11 +71,11 @@ export function AppHeader({
           </button>
         </div>
 
-        {/* Zone 2 (Tablet/Desktop >= 640px): Optically Centered 4-Tab Navigation */}
+        {/* Zone 2 (Tablet/Desktop >= 640px): Optically Centered 5-Tab Navigation */}
         <nav
           role="tablist"
           aria-label="メインナビゲーション"
-          className="hidden sm:flex items-stretch justify-self-center h-full gap-6 md:gap-8"
+          className="hidden sm:flex items-stretch justify-self-center h-full gap-5 md:gap-7"
         >
           {navItems.map((item) => {
             const active = appMode === item.id;
@@ -122,10 +128,10 @@ export function AppHeader({
         </div>
       </div>
 
-      {/* Mobile Secondary Nav Bar (< 640px): Even 4-column tabs with flush active indicator */}
+      {/* Mobile Secondary Nav Bar (< 640px): Even 5-column tabs with flush active indicator */}
       <nav
         aria-label="モバイルナビゲーション"
-        className="sm:hidden w-full px-3 h-10 border-t border-[#E8EAE6]/80 dark:border-[#2A2E35]/80 grid grid-cols-4"
+        className="sm:hidden w-full px-1.5 h-10 border-t border-[#E8EAE6]/80 dark:border-[#2A2E35]/80 grid grid-cols-5"
       >
         {navItems.map((item) => {
           const active = appMode === item.id;
@@ -135,7 +141,7 @@ export function AppHeader({
               type="button"
               data-testid={item.mobileTestId}
               onClick={() => onSwitchMode(item.id)}
-              className={`relative inline-flex items-center justify-center gap-1 h-full text-xs transition-colors whitespace-nowrap ${
+              className={`relative inline-flex items-center justify-center gap-0.5 h-full text-[11px] transition-colors whitespace-nowrap ${
                 active
                   ? 'font-bold text-[#245BDB] dark:text-[#5B87F5]'
                   : 'font-medium text-[#5F6368] dark:text-[#9AA0A6]'
@@ -150,7 +156,7 @@ export function AppHeader({
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute inset-x-3 bottom-0 h-[2px] bg-[#245BDB] dark:bg-[#5B87F5]"
+                  className="absolute inset-x-2 bottom-0 h-[2px] bg-[#245BDB] dark:bg-[#5B87F5]"
                 />
               )}
             </button>

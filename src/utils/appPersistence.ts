@@ -2,6 +2,7 @@ import type {
   AppMode,
   CustomDeckRecord,
   FilterState,
+  MaterialSource,
   SubjectScopeState,
   TypingDifficulty,
   TypingQuestionFilter,
@@ -26,6 +27,8 @@ export interface PersistedAppSession {
   appMode: AppMode;
   /** Currently active material/deck ID (`${subjectId}/${materialSlug}`) */
   activeSubjectId: string;
+  /** Remembers the most recently used material ID for each source ('builtin' | 'custom') */
+  lastDeckBySource: Partial<Record<MaterialSource, string>>;
   /** Remembers the most recently used material ID for each 教科 (`subjectId -> deckId`) */
   lastDeckBySubject: Record<string, string>;
   selectedLessonIds: string[];
@@ -57,6 +60,7 @@ export function createDefaultAppSession(): PersistedAppSession {
     version: 1,
     appMode: 'typing',
     activeSubjectId: DEFAULT_SUBJECT_ID,
+    lastDeckBySource: {},
     lastDeckBySubject: {},
     selectedLessonIds: [],
     importance: 'all',
@@ -105,7 +109,8 @@ export function sanitizePersistedSession(raw: unknown): PersistedAppSession {
     obj.appMode === 'typing' ||
     obj.appMode === 'review' ||
     obj.appMode === 'progress' ||
-    obj.appMode === 'rankings'
+    obj.appMode === 'rankings' ||
+    obj.appMode === 'materials'
       ? obj.appMode
       : fallback.appMode;
 
@@ -188,6 +193,17 @@ export function sanitizePersistedSession(raw: unknown): PersistedAppSession {
     }
   }
 
+  const lastDeckBySource: Partial<Record<MaterialSource, string>> = {};
+  if (obj.lastDeckBySource && typeof obj.lastDeckBySource === 'object') {
+    const srcObj = obj.lastDeckBySource as Record<string, unknown>;
+    if (typeof srcObj.builtin === 'string' && srcObj.builtin.trim()) {
+      lastDeckBySource.builtin = srcObj.builtin.trim();
+    }
+    if (typeof srcObj.custom === 'string' && srcObj.custom.trim()) {
+      lastDeckBySource.custom = srcObj.custom.trim();
+    }
+  }
+
   const lastDeckBySubject: Record<string, string> = {};
   if (obj.lastDeckBySubject && typeof obj.lastDeckBySubject === 'object') {
     for (const [subjId, deckId] of Object.entries(
@@ -203,6 +219,7 @@ export function sanitizePersistedSession(raw: unknown): PersistedAppSession {
     version: 1,
     appMode,
     activeSubjectId,
+    lastDeckBySource,
     lastDeckBySubject,
     selectedLessonIds,
     importance,
@@ -427,6 +444,10 @@ export function parseProgressBackupJson(
     ? {
         ...currentSession,
         ...sanitizedIncomingSession,
+        lastDeckBySource: {
+          ...currentSession.lastDeckBySource,
+          ...sanitizedIncomingSession.lastDeckBySource,
+        },
         lastDeckBySubject: {
           ...currentSession.lastDeckBySubject,
           ...sanitizedIncomingSession.lastDeckBySubject,

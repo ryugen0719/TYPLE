@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type {
   LessonSummary,
+  MaterialSource,
   QaCard,
   SubjectDeckDefinition,
 } from '../types/qa';
@@ -42,8 +43,11 @@ interface LearningProgressStageProps {
   lessons: LessonSummary[];
   subjects?: SubjectDeckDefinition[];
   activeSubject?: SubjectDeckDefinition;
+  lastDeckBySource?: Partial<Record<MaterialSource, string>>;
   lastDeckBySubject?: Record<string, string>;
   onSelectSubject?: (subjectId: string) => void;
+  onOpenMaterials?: (initialTab?: MaterialSource) => void;
+  onOpenDeckStudio?: (mode?: 'editor' | 'import') => void;
   progress: TypingProgressStore;
   onStartLesson: (lessonId: string) => void;
   onStartAllRange: () => void;
@@ -120,8 +124,11 @@ export function LearningProgressStage({
   lessons,
   subjects = [],
   activeSubject,
+  lastDeckBySource,
   lastDeckBySubject,
   onSelectSubject,
+  onOpenMaterials,
+  onOpenDeckStudio,
   progress,
   onStartLesson,
   onStartAllRange,
@@ -332,8 +339,11 @@ export function LearningProgressStage({
         <SubjectSwitcherBar
           subjects={subjects}
           activeSubjectId={activeSubject?.id ?? ''}
+          lastDeckBySource={lastDeckBySource}
           lastDeckBySubject={lastDeckBySubject}
           onSelectSubject={onSelectSubject}
+          onOpenMaterials={onOpenMaterials}
+          onOpenDeckStudio={onOpenDeckStudio}
           variant="compact"
           testIdPrefix="progress"
           ariaLabel="進捗を表示する教科"

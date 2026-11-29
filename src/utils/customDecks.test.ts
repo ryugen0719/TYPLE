@@ -8,6 +8,9 @@ import {
   buildAllSubjectsList,
   cardsToCustomCardInputs,
   createCustomDeckRecord,
+  createDuplicatedCustomDeck,
+  createForkedCustomDeck,
+  filterDecksBySource,
   formatDeckFullLabel,
   groupDecksBySubject,
   mergeCustomDecks,
@@ -33,6 +36,7 @@ import {
   createDefaultAppSession,
   createProgressBackupJson,
   parseProgressBackupJson,
+  sanitizePersistedSession,
 } from './appPersistence';
 
 test('namespaced card IDs isolate identical Q&A pairs across different subjects', () => {
@@ -93,23 +97,40 @@ test('plain named units without explicit numbers auto-assign sequential lessonNu
   assert.equal(bars[1].accuracyPercent, null);
 });
 
-test('English multi-word phrases accept optional Space key AND skip Space without error', () => {
-  // Path 1: User presses Space between words ("look forward to")
+test('English multi-word phrases require Space at word boundaries and reject misplaced or omitted Space', () => {
+  // Path 1: Typing with Space at exact word boundaries completes cleanly
   let withSpace = createTypingTarget('look forward to');
   assert.equal(getDisplayGuide(withSpace).remainingRomaji, 'look forward to');
 
-  for (const ch of 'look') {
+  // Space at the start of the phrase is a MISS
+  assert.equal(processTypingKey(withSpace, ' ').matched, false);
+
+  for (const ch of 'lo') {
+    const res = processTypingKey(withSpace, ch);
+    assert.equal(res.matched, true);
+    withSpace = res.nextState;
+  }
+  // Space mid-word is a MISS
+  assert.equal(processTypingKey(withSpace, ' ').matched, false);
+
+  for (const ch of 'ok') {
     const res = processTypingKey(withSpace, ch);
     assert.equal(res.matched, true);
     withSpace = res.nextState;
   }
   assert.equal(isAtWordSpaceBoundary(withSpace), true);
-  assert.equal(getDisplayGuide(withSpace).nextExpectedChar, 'f');
+  assert.equal(getDisplayGuide(withSpace).nextExpectedChar, ' ');
+
+  // Skipping Space by typing next word's first letter is a MISS
+  assert.equal(processTypingKey(withSpace, 'f').matched, false);
 
   const sp = processTypingKey(withSpace, ' ');
   assert.equal(sp.matched, true);
   withSpace = sp.nextState;
   assert.equal(isAtWordSpaceBoundary(withSpace), false);
+
+  // Double Space is a MISS
+  assert.equal(processTypingKey(withSpace, ' ').matched, false);
 
   for (const ch of 'forward to') {
     const res = processTypingKey(withSpace, ch);
@@ -119,15 +140,16 @@ test('English multi-word phrases accept optional Space key AND skip Space withou
   assert.equal(withSpace.completed, true);
   assert.equal(getDisplayGuide(withSpace).typedRomaji, 'look forward to');
 
-  // Path 2: User types directly without pressing Space ("lookforwardto")
+  // Path 2: Omitting spaces ("lookforwardto") does NOT complete
   let noSpace = createTypingTarget('look forward to');
+  let misses = 0;
   for (const ch of 'lookforwardto') {
     const res = processTypingKey(noSpace, ch);
-    assert.equal(res.matched, true, `Failed without space on "${ch}"`);
+    if (!res.matched) misses += 1;
     noSpace = res.nextState;
   }
-  assert.equal(noSpace.completed, true);
-  assert.equal(getDisplayGuide(noSpace).typedRomaji, 'look forward to');
+  assert.equal(noSpace.completed, false);
+  assert.ok(misses > 0, 'Expected misses when omitting Space between English words');
 
   // Path 3: Apostrophe contraction ("don't") completes smoothly
   let contraction = createTypingTarget("don't");
@@ -385,3 +407,111 @@ test('3-level hierarchy (教科 -> 教材 -> コース) groups built-in and cust
     ['一問一答']
   );
 });
+
+test('filterDecksBySource separates official (builtin) and user-created (custom) materials cleanly', () => {
+  const { deck: customBio } = createCustomDeckRecord({
+    subjectName: '生物基礎',
+    name: 'テスト対策',
+    unitPrefix: '単元',
+    rawContent: 'ATPを産生する小器官は？\tミトコンドリア\t単元_1_細胞\tみとこんどりあ',
+    nowMs: 1_700_000_000_000,
+  });
+
+  const all = buildAllSubjectsList([customBio]);
+  const officials = filterDecksBySource(all, 'builtin');
+  const customs = filterDecksBySource(all, 'custom');
+
+  assert.equal(officials.length, BUILTIN_SUBJECTS.length);
+  assert.ok(officials.every((d) => d.source === 'builtin'));
+  assert.equal(customs.length, 1);
+  assert.equal(customs[0].id, customBio.id);
+  assert.equal(customs[0].source, 'custom');
+});
+
+test('createForkedCustomDeck copies an official material with provenance, isolated card IDs, and deduplicated names', () => {
+  const englishOfficial = BUILTIN_SUBJECTS.find(
+    (s) => s.id === 'english/recitation_sentences'
+  )!;
+  const sampleTsv = [
+    '#separator:tab',
+    '私は毎朝走る。\tI run every morning.\t第1章_文の種類\tI run every morning.',
+    '彼女は本を読む。\tShe reads a book.\t第2章_時制\tShe reads a book.',
+  ].join('\n');
+
+  const fork1 = createForkedCustomDeck({
+    sourceDeck: englishOfficial,
+    rawContent: sampleTsv,
+    existingCustomDecks: [],
+    nowMs: 1_700_000_100_000,
+  });
+
+  assert.equal(fork1.subjectId, 'english');
+  assert.equal(fork1.subjectName, '英語');
+  assert.equal(fork1.name, '暗唱例文集（カスタム）');
+  assert.equal(fork1.forkedFromDeckId, 'english/recitation_sentences');
+  assert.equal(fork1.forkedFromLabel, '英語 · 暗唱例文集');
+  assert.equal(fork1.cardCount, 2);
+  assert.equal(fork1.unitCount, 2);
+  assert.notEqual(fork1.id, englishOfficial.id);
+  assert.ok(fork1.id.startsWith('english/custom_'));
+
+  // Card IDs must be strictly isolated from official deck's card IDs
+  const officialCards = parseAnkiTsv(sampleTsv, {
+    subjectId: englishOfficial.id,
+  }).cards;
+  const forkedCards = parseCardsFromCustomDeck(fork1);
+  assert.equal(forkedCards.length, 2);
+  assert.notEqual(forkedCards[0].id, officialCards[0].id);
+  assert.ok(forkedCards[0].id.startsWith(`${fork1.id}::qa_`));
+
+  // Second fork of same official material deduplicates cleanly
+  const fork2 = createForkedCustomDeck({
+    sourceDeck: englishOfficial,
+    rawContent: sampleTsv,
+    existingCustomDecks: [fork1],
+    nowMs: 1_700_000_200_000,
+  });
+  assert.equal(fork2.name, '暗唱例文集（カスタム 2）');
+  assert.notEqual(fork2.id, fork1.id);
+
+  // Duplicating a custom deck preserves provenance and creates a distinct ID/name
+  const dup = createDuplicatedCustomDeck(fork1, [fork1, fork2], 1_700_000_300_000);
+  assert.equal(dup.name, '暗唱例文集（カスタム）（コピー）');
+  assert.equal(dup.forkedFromDeckId, fork1.forkedFromDeckId);
+  assert.notEqual(dup.id, fork1.id);
+
+  // Backup roundtrip preserves fork provenance + lastDeckBySource + 'materials' appMode
+  const now = new Date('2026-06-01T12:00:00');
+  const session = sanitizePersistedSession({
+    ...createDefaultAppSession(),
+    appMode: 'materials',
+    activeSubjectId: fork1.id,
+    lastDeckBySource: {
+      builtin: 'english/recitation_sentences',
+      custom: fork1.id,
+    },
+  });
+  assert.equal(session.appMode, 'materials');
+  assert.equal(session.lastDeckBySource.builtin, 'english/recitation_sentences');
+  assert.equal(session.lastDeckBySource.custom, fork1.id);
+
+  const json = createProgressBackupJson(
+    createDefaultTypingProgress(now),
+    session,
+    now,
+    [fork1]
+  );
+  const restored = parseProgressBackupJson(
+    json,
+    createDefaultTypingProgress(now),
+    createDefaultAppSession(),
+    now,
+    []
+  );
+  assert.equal(restored.customDecks.length, 1);
+  assert.equal(restored.customDecks[0].forkedFromDeckId, 'english/recitation_sentences');
+  assert.equal(restored.customDecks[0].forkedFromLabel, '英語 · 暗唱例文集');
+  assert.equal(restored.session.appMode, 'materials');
+  assert.equal(restored.session.lastDeckBySource.custom, fork1.id);
+});
+

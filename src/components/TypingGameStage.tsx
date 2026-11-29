@@ -15,6 +15,7 @@ import {
 import type {
   ClozeSegment,
   LessonSummary,
+  MaterialSource,
   QaCard,
   SubjectDeckDefinition,
   TypingDifficulty,
@@ -23,7 +24,7 @@ import type {
 import {
   createTypingTarget,
   getDisplayGuide,
-  isAtWordSpaceBoundary,
+  isEnglishTypingTarget,
   processTypingKey,
   type RomajiState,
 } from '../utils/romajiEngine';
@@ -126,8 +127,10 @@ interface TypingGameStageProps {
   onSelectLessonIds: (ids: string[]) => void;
   subjects: SubjectDeckDefinition[];
   activeSubject: SubjectDeckDefinition;
+  lastDeckBySource?: Partial<Record<MaterialSource, string>>;
   lastDeckBySubject?: Record<string, string>;
   onSelectSubject: (subjectId: string) => void;
+  onOpenMaterials?: (initialTab?: MaterialSource) => void;
   onOpenDeckStudio: (mode?: 'editor' | 'import') => void;
   onEditActiveSubject?: () => void;
   typingSfx: boolean;
@@ -177,8 +180,10 @@ export function TypingGameStage({
   onSelectLessonIds,
   subjects,
   activeSubject,
+  lastDeckBySource,
   lastDeckBySubject,
   onSelectSubject,
+  onOpenMaterials,
   onOpenDeckStudio,
   onEditActiveSubject,
   typingSfx,
@@ -208,6 +213,15 @@ export function TypingGameStage({
   const [romajiState, setRomajiState] = useState<RomajiState | null>(null);
   const [multiAnswerState, setMultiAnswerState] =
     useState<MultiAnswerState | null>(null);
+  const isEnglishTarget = useMemo(
+    () =>
+      multiAnswerState
+        ? multiAnswerState.candidates.some((c) =>
+            isEnglishTypingTarget(c.romaji)
+          )
+        : isEnglishTypingTarget(romajiState),
+    [multiAnswerState, romajiState]
+  );
   const [hintLevel, setHintLevel] = useState<0 | 1 | 2 | 3>(0);
   const [echoMode, setEchoMode] = useState<boolean>(false);
   const [cardTransition, setCardTransition] = useState<
@@ -1566,15 +1580,10 @@ export function TypingGameStage({
 
       if (e.code === 'Space') {
         e.preventDefault();
-        const atWordSpace =
-          cardTransition === 'active' &&
-          (multiAnswerState
-            ? multiAnswerState.candidates.some((c) =>
-                isAtWordSpaceBoundary(c.romaji)
-              )
-            : isAtWordSpaceBoundary(romajiState));
-        if (atWordSpace) {
-          handleCharacterKey(' ');
+        if (isEnglishTarget) {
+          if (cardTransition === 'active') {
+            handleCharacterKey(' ');
+          }
         } else {
           handleAdvanceHint();
         }
@@ -1621,6 +1630,7 @@ export function TypingGameStage({
     handleReplaySameBatch,
     handleSelectSingleCourse,
     handleStartDefaultRound,
+    isEnglishTarget,
     isModalOpen,
     multiAnswerState,
     nextChronologicalRangeLabel,
@@ -1714,8 +1724,10 @@ export function TypingGameStage({
       <TypingReadyView
         subjects={subjects}
         activeSubject={activeSubject}
+        lastDeckBySource={lastDeckBySource}
         lastDeckBySubject={lastDeckBySubject}
         onSelectSubject={onSelectSubject}
+        onOpenMaterials={onOpenMaterials}
         onOpenDeckStudio={onOpenDeckStudio}
         onEditActiveSubject={onEditActiveSubject}
         progress={progress}
@@ -1895,18 +1907,23 @@ export function TypingGameStage({
       : hintLevel === 1
         ? getRevealPrefixCount(remainingKana.length)
         : remainingKana.length;
-  const hintedKanaPrefix = remainingKana.slice(0, revealedPrefixLen);
-  const maskedRemainingCount = Math.max(
-    0,
-    remainingKana.length - revealedPrefixLen
-  );
+  const hintedKanaPrefixRaw = remainingKana.slice(0, revealedPrefixLen);
+  const hintedKanaPrefix = hintedKanaPrefixRaw.startsWith(' ')
+    ? '␣' + hintedKanaPrefixRaw.slice(1)
+    : hintedKanaPrefixRaw;
+  const maskedRemainingChars = Array.from(remainingKana.slice(revealedPrefixLen));
+  const maskedRemainingCount = maskedRemainingChars.length;
 
   const remainingRomajiGuide =
     hintLevel === 0
       ? ''
       : hintLevel === 1
-        ? guide.nextExpectedChar
-        : guide.remainingRomaji;
+        ? guide.nextExpectedChar === ' '
+          ? '␣ (Space)'
+          : guide.nextExpectedChar
+        : guide.remainingRomaji.startsWith(' ')
+          ? '␣' + guide.remainingRomaji.slice(1)
+          : guide.remainingRomaji;
 
   const hintButtonLabel =
     hintLevel === 0
@@ -2300,7 +2317,13 @@ export function TypingGameStage({
               const val = e.target.value;
               if (!val) return;
               for (const ch of val) {
-                if (/^[a-zA-Z0-9'.-]$/.test(ch)) {
+                if (ch === ' ') {
+                  if (isEnglishTarget) {
+                    handleCharacterKey(' ');
+                  } else {
+                    handleAdvanceHint();
+                  }
+                } else if (/^[a-zA-Z0-9'.-]$/.test(ch)) {
                   handleCharacterKey(ch);
                 } else {
                   setImeWarning(true);
@@ -2384,19 +2407,19 @@ export function TypingGameStage({
                             </span>
                           ) : (
                             <>
-                              <span className="text-blue-700 dark:text-blue-300">
+                              <span className="text-blue-700 dark:text-blue-300 whitespace-pre-wrap">
                                 {typedKanaPrefix}
                               </span>
                               {typedKanaLatest && (
                                 <span
                                   key={`ck-${guide.typedKana.length}`}
-                                  className="text-blue-700 dark:text-blue-300 animate-kana-pop"
+                                  className="text-blue-700 dark:text-blue-300 animate-kana-pop whitespace-pre-wrap"
                                 >
                                   {typedKanaLatest}
                                 </span>
                               )}
                               {hintedKanaPrefix && (
-                                <span className="text-slate-400 dark:text-slate-500">
+                                <span className="text-slate-400 dark:text-slate-500 whitespace-pre-wrap">
                                   {hintedKanaPrefix}
                                 </span>
                               )}
@@ -2405,8 +2428,13 @@ export function TypingGameStage({
                                   aria-hidden="true"
                                   className="inline-flex items-center gap-1 ml-1 align-middle"
                                 >
-                                  {Array.from({ length: maskedRemainingCount }).map(
-                                    (_, slotIdx) => (
+                                  {maskedRemainingChars.map((ch, slotIdx) =>
+                                    ch === ' ' ? (
+                                      <span
+                                        key={slotIdx}
+                                        className="inline-block w-2.5 sm:w-3"
+                                      />
+                                    ) : (
                                       <span
                                         key={slotIdx}
                                         className="inline-block w-3.5 sm:w-4 h-[2px] rounded-full bg-blue-300 dark:bg-blue-500/70"
@@ -2473,13 +2501,13 @@ export function TypingGameStage({
                       data-testid="typing-romaji-display"
                       className="font-mono text-lg sm:text-xl tracking-wide min-h-[28px] flex items-center flex-wrap"
                     >
-                      <span className="font-bold text-blue-700 dark:text-blue-400">
+                      <span className="font-bold text-blue-700 dark:text-blue-400 whitespace-pre-wrap">
                         {typedRomajiPrefix}
                       </span>
                       {typedRomajiLatest && (
                         <span
                           key={`cr-${guide.typedRomaji.length}`}
-                          className="font-bold text-blue-700 dark:text-blue-400 animate-romaji-pop"
+                          className="font-bold text-blue-700 dark:text-blue-400 animate-romaji-pop whitespace-pre-wrap"
                         >
                           {typedRomajiLatest}
                         </span>
@@ -2499,16 +2527,17 @@ export function TypingGameStage({
                           data-testid="typing-wrong-key"
                           className="text-sm font-bold text-rose-600 dark:text-rose-400 mr-1.5 animate-wrong-key"
                         >
-                          ✗{lastWrongKey.key}
+                          ✗{lastWrongKey.key === ' ' ? 'Space' : lastWrongKey.key}
                         </span>
                       )}
                       {remainingRomajiGuide ? (
-                        <span className="text-slate-400 dark:text-slate-500">
+                        <span className="text-slate-400 dark:text-slate-500 whitespace-pre-wrap">
                           {remainingRomajiGuide}
                         </span>
                       ) : !guide.typedRomaji ? (
                         <span className="text-xs sm:text-sm font-sans text-slate-400 dark:text-slate-500 ml-1.5">
-                          空欄{currentBlanks.length >= 2 ? getCircledNumber(blankIndex) : ''}の読みをローマ字で入力
+                          空欄{currentBlanks.length >= 2 ? getCircledNumber(blankIndex) : ''}の読みを
+                          {isEnglishTarget ? '英語で入力' : 'ローマ字で入力'}
                         </span>
                       ) : null}
                     </div>
@@ -2739,13 +2768,13 @@ export function TypingGameStage({
                     data-testid="typing-romaji-display"
                     className="font-mono text-lg sm:text-xl tracking-wide flex items-center flex-wrap"
                   >
-                    <span className="font-bold text-blue-700 dark:text-blue-400">
+                    <span className="font-bold text-blue-700 dark:text-blue-400 whitespace-pre-wrap">
                       {typedRomajiPrefix}
                     </span>
                     {typedRomajiLatest && (
                       <span
                         key={`mr-${guide.typedRomaji.length}`}
-                        className="font-bold text-blue-700 dark:text-blue-400 animate-romaji-pop"
+                        className="font-bold text-blue-700 dark:text-blue-400 animate-romaji-pop whitespace-pre-wrap"
                       >
                         {typedRomajiLatest}
                       </span>
@@ -2765,18 +2794,20 @@ export function TypingGameStage({
                         data-testid="typing-wrong-key"
                         className="text-sm font-bold text-rose-600 dark:text-rose-400 mr-1.5 animate-wrong-key"
                       >
-                        ✗{lastWrongKey.key}
+                        ✗{lastWrongKey.key === ' ' ? 'Space' : lastWrongKey.key}
                       </span>
                     )}
                     {remainingRomajiGuide ? (
-                      <span className="text-slate-400 dark:text-slate-500">
+                      <span className="text-slate-400 dark:text-slate-500 whitespace-pre-wrap">
                         {remainingRomajiGuide}
                       </span>
                     ) : !guide.typedRomaji ? (
                       <span className="text-xs sm:text-sm font-sans text-slate-400 dark:text-slate-500 ml-1.5">
                         {isHighLevelAlias
                           ? '本名・別名のどちらからでも入力できます'
-                          : 'どれからでもローマ字で入力できます'}
+                          : isEnglishTarget
+                            ? 'どれからでも英語で入力できます'
+                            : 'どれからでもローマ字で入力できます'}
                       </span>
                     ) : null}
                   </div>
@@ -2912,19 +2943,19 @@ export function TypingGameStage({
                     data-testid="typing-kana-slots"
                     className="font-reading text-3xl sm:text-[38px] font-bold tracking-wider leading-snug break-all min-h-[48px] flex items-center flex-wrap"
                   >
-                    <span className="text-[#202124] dark:text-[#F3F4F2]">
+                    <span className="text-[#202124] dark:text-[#F3F4F2] whitespace-pre-wrap">
                       {typedKanaPrefix}
                     </span>
                     {typedKanaLatest && (
                       <span
                         key={`tk-${guide.typedKana.length}`}
-                        className="text-[#245BDB] dark:text-[#8AB0F8] animate-kana-pop"
+                        className="text-[#245BDB] dark:text-[#8AB0F8] animate-kana-pop whitespace-pre-wrap"
                       >
                         {typedKanaLatest}
                       </span>
                     )}
                     {hintedKanaPrefix && (
-                      <span className="text-[#9AA0A6] dark:text-[#5F6368]">
+                      <span className="text-[#9AA0A6] dark:text-[#5F6368] whitespace-pre-wrap">
                         {hintedKanaPrefix}
                       </span>
                     )}
@@ -2933,8 +2964,14 @@ export function TypingGameStage({
                         aria-label={`残り${maskedRemainingCount}文字`}
                         className="inline-flex items-center flex-wrap gap-2 ml-1.5 align-middle select-none"
                       >
-                        {Array.from({ length: maskedRemainingCount }).map(
-                          (_, slotIdx) => (
+                        {maskedRemainingChars.map((ch, slotIdx) =>
+                          ch === ' ' ? (
+                            <span
+                              key={slotIdx}
+                              aria-hidden="true"
+                              className="inline-block w-3 sm:w-3.5"
+                            />
+                          ) : (
                             <span
                               key={slotIdx}
                               className="inline-block w-4 sm:w-5 h-[2px] rounded-full bg-[#D1D5CE] dark:bg-[#3A3F49]"
@@ -2974,13 +3011,13 @@ export function TypingGameStage({
                     data-testid="typing-romaji-display"
                     className="font-mono text-lg sm:text-xl tracking-wide flex items-center flex-wrap"
                   >
-                    <span className="font-bold text-[#245BDB] dark:text-[#8AB0F8]">
+                    <span className="font-bold text-[#245BDB] dark:text-[#8AB0F8] whitespace-pre-wrap">
                       {typedRomajiPrefix}
                     </span>
                     {typedRomajiLatest && (
                       <span
                         key={`tr-${guide.typedRomaji.length}`}
-                        className="font-bold text-[#245BDB] dark:text-[#8AB0F8] animate-romaji-pop"
+                        className="font-bold text-[#245BDB] dark:text-[#8AB0F8] animate-romaji-pop whitespace-pre-wrap"
                       >
                         {typedRomajiLatest}
                       </span>
@@ -3000,16 +3037,18 @@ export function TypingGameStage({
                         data-testid="typing-wrong-key"
                         className="text-sm font-bold text-[#B8421B] dark:text-[#FF885E] mr-1.5 animate-wrong-key"
                       >
-                        ✗{lastWrongKey.key}
+                        ✗{lastWrongKey.key === ' ' ? 'Space' : lastWrongKey.key}
                       </span>
                     )}
                     {remainingRomajiGuide ? (
-                      <span className="text-[#9AA0A6] dark:text-[#5F6368]">
+                      <span className="text-[#9AA0A6] dark:text-[#5F6368] whitespace-pre-wrap">
                         {remainingRomajiGuide}
                       </span>
                     ) : !guide.typedRomaji ? (
                       <span className="text-xs sm:text-sm font-sans text-[#9AA0A6] dark:text-[#6B7280] ml-1.5">
-                        ローマ字で入力
+                        {isEnglishTarget
+                          ? '英語で入力（単語間は Space）'
+                          : 'ローマ字で入力'}
                       </span>
                     ) : null}
                   </div>
@@ -3118,7 +3157,7 @@ export function TypingGameStage({
               />
               <span>{hintButtonLabel}</span>
               <span className="font-mono text-[11px] opacity-70 ml-1 hidden sm:inline">
-                Tab / Space
+                {isEnglishTarget ? 'Tab' : 'Tab / Space'}
               </span>
             </button>
             {isNoHintBonusActive && (

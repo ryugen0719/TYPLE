@@ -5,6 +5,7 @@ import type {
   AudioSettings,
   CustomDeckRecord,
   FilterState,
+  MaterialSource,
   QaCard,
   SubjectDeckDefinition,
   TypingDifficulty,
@@ -12,9 +13,13 @@ import type {
 } from './types/qa';
 import { parseAnkiTsv } from './utils/tsvParser';
 import {
+  BUILTIN_SUBJECTS,
   buildAllSubjectsList,
+  createDuplicatedCustomDeck,
+  createForkedCustomDeck,
   CUSTOM_DECKS_STORAGE_KEY,
   DEFAULT_SUBJECT_ID,
+  downloadTsvFile,
   formatDeckFullLabel,
   groupDecksBySubject,
   loadCustomDecks,
@@ -53,6 +58,7 @@ import { AppHeader } from './components/AppHeader';
 import { DeckStudioModal } from './components/DeckStudioModal';
 import { EducationalGuideModal } from './components/EducationalGuideModal';
 import { LearningProgressStage } from './components/LearningProgressStage';
+import { MaterialsManagerStage } from './components/MaterialsManagerStage';
 import { RangePickerModal } from './components/RangePickerModal';
 import { RankingsStage } from './components/RankingsStage';
 import { SettingsDrawer } from './components/SettingsDrawer';
@@ -184,8 +190,15 @@ export default function App() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [deckStudioOpen, setDeckStudioOpen] = useState(false);
   const [deckStudioTab, setDeckStudioTab] = useState<'editor' | 'import'>('editor');
+  const [deckStudioDefaultSubject, setDeckStudioDefaultSubject] = useState<
+    string | null
+  >(null);
   const [editingCustomDeck, setEditingCustomDeck] =
     useState<CustomDeckRecord | null>(null);
+  const [materialsInitialTab, setMaterialsInitialTab] =
+    useState<MaterialSource>('builtin');
+  const [forkingDeckId, setForkingDeckId] = useState<string | null>(null);
+  const [exportingDeckId, setExportingDeckId] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
 
   const appMode: AppMode = session.appMode;
@@ -246,6 +259,25 @@ export default function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
+  const fetchBuiltinDeckText = useCallback(
+    async (deck: SubjectDeckDefinition): Promise<string> => {
+      const cached = builtinTextCacheRef.current.get(deck.id);
+      if (cached !== undefined) return cached;
+      const url = deck.assetUrl;
+      if (!url) {
+        throw new Error('教材データのURLが設定されていません');
+      }
+      const response = await fetch(url);
+      if (!response.ok) {
+        throw new Error(`問題データの読み込みに失敗しました (${response.status})`);
+      }
+      const text = await response.text();
+      builtinTextCacheRef.current.set(deck.id, text);
+      return text;
+    },
+    []
+  );
+
   const loadActiveSubjectCards = useCallback(async () => {
     setLoadError(null);
 
@@ -263,13 +295,6 @@ export default function App() {
       return;
     }
 
-    const url = activeSubject.assetUrl;
-    if (!url) {
-      setLoadError('教材データのURLが設定されていません');
-      setLoading(false);
-      return;
-    }
-
     const cached = builtinTextCacheRef.current.get(activeSubject.id);
     if (cached !== undefined) {
       const parsed = parseAnkiTsv(cached, { subjectId: activeSubject.id });
@@ -280,12 +305,7 @@ export default function App() {
 
     setLoading(true);
     try {
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(`問題データの読み込みに失敗しました (${response.status})`);
-      }
-      const text = await response.text();
-      builtinTextCacheRef.current.set(activeSubject.id, text);
+      const text = await fetchBuiltinDeckText(activeSubject);
       const parsed = parseAnkiTsv(text, { subjectId: activeSubject.id });
       setAllCards(sortCardsChronologically(parsed.cards));
     } catch (err) {
@@ -295,7 +315,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [activeCustomDeck, activeSubject.assetUrl, activeSubject.id, activeSubject.source]);
+  }, [activeCustomDeck, activeSubject, fetchBuiltinDeckText]);
 
   useEffect(() => {
     void loadActiveSubjectCards();
@@ -420,6 +440,10 @@ export default function App() {
       updateSession((prev) => ({
         ...prev,
         activeSubjectId: nextSubjectId,
+        lastDeckBySource: {
+          ...prev.lastDeckBySource,
+          [targetDeck.source]: targetDeck.id,
+        },
         lastDeckBySubject: {
           ...prev.lastDeckBySubject,
           [targetDeck.subjectId]: targetDeck.id,
@@ -446,25 +470,159 @@ export default function App() {
     ]
   );
 
+  const handleOpenMaterials = useCallback(
+    (initialTab?: MaterialSource) => {
+      setSettingsOpen(false);
+      setRangePickerOpen(false);
+      setGuideOpen(false);
+      setDeckStudioOpen(false);
+      setMaterialsInitialTab(initialTab ?? activeSubject.source);
+      updateSession((prev) => ({ ...prev, appMode: 'materials' }));
+    },
+    [activeSubject.source, updateSession]
+  );
+
+  const handleStudyDeckFromMaterials = useCallback(
+    (deckId: string) => {
+      handleSelectSubject(deckId);
+      updateSession((prev) => ({ ...prev, appMode: 'typing' }));
+    },
+    [handleSelectSubject, updateSession]
+  );
+
   const handleOpenDeckStudio = useCallback(
-    (tab: 'editor' | 'import' = 'editor') => {
+    (tab: 'editor' | 'import' = 'editor', defaultSubjectName?: string) => {
       setSettingsOpen(false);
       setRangePickerOpen(false);
       setEditingCustomDeck(null);
+      setDeckStudioDefaultSubject(defaultSubjectName ?? null);
       setDeckStudioTab(tab);
       setDeckStudioOpen(true);
     },
     []
   );
 
-  const handleEditActiveCustomDeck = useCallback(() => {
-    if (!activeCustomDeck) return;
+  const handleEditCustomDeck = useCallback((deck: CustomDeckRecord) => {
     setSettingsOpen(false);
     setRangePickerOpen(false);
-    setEditingCustomDeck(activeCustomDeck);
+    setDeckStudioDefaultSubject(null);
+    setEditingCustomDeck(deck);
     setDeckStudioTab('editor');
     setDeckStudioOpen(true);
-  }, [activeCustomDeck]);
+  }, []);
+
+  const handleEditActiveCustomDeck = useCallback(() => {
+    if (!activeCustomDeck) return;
+    handleEditCustomDeck(activeCustomDeck);
+  }, [activeCustomDeck, handleEditCustomDeck]);
+
+  const handleForkBuiltinDeck = useCallback(
+    async (deckId: string) => {
+      const sourceDeck = BUILTIN_SUBJECTS.find((d) => d.id === deckId);
+      if (!sourceDeck) return;
+      setForkingDeckId(deckId);
+      try {
+        const rawContent = await fetchBuiltinDeckText(sourceDeck);
+        const forked = createForkedCustomDeck({
+          sourceDeck,
+          rawContent,
+          existingCustomDecks: customDecks,
+        });
+        setCustomDecks((prev) => {
+          const next = [...prev, forked];
+          saveCustomDecks(next);
+          return next;
+        });
+        setFilter(DEFAULT_FILTER);
+        updateSession((prev) => ({
+          ...prev,
+          activeSubjectId: forked.id,
+          lastDeckBySource: {
+            ...prev.lastDeckBySource,
+            custom: forked.id,
+          },
+          lastDeckBySubject: {
+            ...prev.lastDeckBySubject,
+            [forked.subjectId]: forked.id,
+          },
+          selectedLessonIds: [],
+          importance: 'all',
+          subjectScopes: {
+            ...prev.subjectScopes,
+            [forked.id]: {
+              selectedLessonIds: [],
+              importance: 'all',
+              typingCursors: {},
+            },
+          },
+        }));
+        setMaterialsInitialTab('custom');
+        setDeckStudioDefaultSubject(null);
+        setEditingCustomDeck(forked);
+        setDeckStudioTab('editor');
+        setDeckStudioOpen(true);
+        setNotice(
+          `公式教材「${formatDeckFullLabel(sourceDeck)}」をマイ教材にコピーしました`
+        );
+      } catch (err) {
+        setNotice(
+          err instanceof Error
+            ? err.message
+            : '公式教材のコピーに失敗しました'
+        );
+      } finally {
+        setForkingDeckId(null);
+      }
+    },
+    [customDecks, fetchBuiltinDeckText, updateSession]
+  );
+
+  const handleDuplicateCustomDeck = useCallback(
+    (deckId: string) => {
+      const source = customDecks.find((d) => d.id === deckId);
+      if (!source) return;
+      const duplicated = createDuplicatedCustomDeck(source, customDecks);
+      setCustomDecks((prev) => {
+        const next = [...prev, duplicated];
+        saveCustomDecks(next);
+        return next;
+      });
+      updateSession((prev) => ({
+        ...prev,
+        lastDeckBySource: {
+          ...prev.lastDeckBySource,
+          custom: prev.lastDeckBySource.custom ?? duplicated.id,
+        },
+      }));
+      setNotice(`マイ教材「${formatDeckFullLabel(duplicated)}」を複製しました`);
+    },
+    [customDecks, updateSession]
+  );
+
+  const handleExportBuiltinTsv = useCallback(
+    async (deckId: string) => {
+      const deck = BUILTIN_SUBJECTS.find((d) => d.id === deckId);
+      if (!deck) return;
+      setExportingDeckId(deckId);
+      try {
+        const text = await fetchBuiltinDeckText(deck);
+        downloadTsvFile(`${deck.subjectName}_${deck.name}`, text);
+        setNotice(`「${formatDeckFullLabel(deck)}」をTSVファイルに書き出しました`);
+      } catch (err) {
+        setNotice(
+          err instanceof Error ? err.message : 'TSVの書き出しに失敗しました'
+        );
+      } finally {
+        setExportingDeckId(null);
+      }
+    },
+    [fetchBuiltinDeckText]
+  );
+
+  const handleExportCustomTsv = useCallback((deck: CustomDeckRecord) => {
+    downloadTsvFile(`${deck.subjectName}_${deck.name}`, deck.rawContent);
+    setNotice(`「${formatDeckFullLabel(deck)}」をTSVファイルに書き出しました`);
+  }, []);
 
   const handleSaveCustomDeck = useCallback(
     (savedDeck: CustomDeckRecord, isNew: boolean) => {
@@ -477,10 +635,16 @@ export default function App() {
       });
       setDeckStudioOpen(false);
       setEditingCustomDeck(null);
+      setDeckStudioDefaultSubject(null);
+      setMaterialsInitialTab('custom');
       setFilter(DEFAULT_FILTER);
       updateSession((prev) => ({
         ...prev,
         activeSubjectId: savedDeck.id,
+        lastDeckBySource: {
+          ...prev.lastDeckBySource,
+          custom: savedDeck.id,
+        },
         lastDeckBySubject: {
           ...prev.lastDeckBySubject,
           [savedDeck.subjectId]: savedDeck.id,
@@ -499,8 +663,8 @@ export default function App() {
       const fullLabel = formatDeckFullLabel(savedDeck);
       setNotice(
         isNew
-          ? `教材「${fullLabel}」（${savedDeck.cardCount}問）を追加しました`
-          : `教材「${fullLabel}」（${savedDeck.cardCount}問）を更新しました`
+          ? `マイ教材「${fullLabel}」（${savedDeck.cardCount}問）を追加しました`
+          : `マイ教材「${fullLabel}」（${savedDeck.cardCount}問）を更新しました`
       );
     },
     [updateSession]
@@ -509,16 +673,19 @@ export default function App() {
   const handleDeleteCustomDeck = useCallback(
     (deckId: string) => {
       const target = customDecks.find((d) => d.id === deckId);
-      setCustomDecks((prev) => {
-        const next = prev.filter((d) => d.id !== deckId);
-        saveCustomDecks(next);
-        return next;
-      });
+      const remainingCustom = customDecks.filter((d) => d.id !== deckId);
+      setCustomDecks(remainingCustom);
+      saveCustomDecks(remainingCustom);
       setDeckStudioOpen(false);
       setEditingCustomDeck(null);
 
+      const fallbackDeckId =
+        activeSubject.id === deckId
+          ? (remainingCustom[0]?.id ?? DEFAULT_SUBJECT_ID)
+          : activeSubject.id;
+
       if (activeSubject.id === deckId) {
-        const fallbackScope = session.subjectScopes[DEFAULT_SUBJECT_ID] ?? {
+        const fallbackScope = session.subjectScopes[fallbackDeckId] ?? {
           selectedLessonIds: [],
           importance: 'all' as const,
         };
@@ -527,25 +694,41 @@ export default function App() {
           selectedLessonIds: fallbackScope.selectedLessonIds,
           importance: fallbackScope.importance,
         });
-        updateSession((prev) => {
-          const nextScopes = { ...prev.subjectScopes };
-          delete nextScopes[deckId];
-          const nextLastDeck = { ...prev.lastDeckBySubject };
-          for (const [subjId, matId] of Object.entries(nextLastDeck)) {
-            if (matId === deckId) delete nextLastDeck[subjId];
-          }
-          return {
-            ...prev,
-            activeSubjectId: DEFAULT_SUBJECT_ID,
-            lastDeckBySubject: nextLastDeck,
-            selectedLessonIds: fallbackScope.selectedLessonIds,
-            importance: fallbackScope.importance,
-            subjectScopes: nextScopes,
-          };
-        });
       }
+
+      updateSession((prev) => {
+        const nextScopes = { ...prev.subjectScopes };
+        delete nextScopes[deckId];
+        const nextLastDeck = { ...prev.lastDeckBySubject };
+        for (const [subjId, matId] of Object.entries(nextLastDeck)) {
+          if (matId === deckId) delete nextLastDeck[subjId];
+        }
+        const nextLastBySource = { ...prev.lastDeckBySource };
+        if (nextLastBySource.custom === deckId) {
+          if (remainingCustom[0]) {
+            nextLastBySource.custom = remainingCustom[0].id;
+          } else {
+            delete nextLastBySource.custom;
+          }
+        }
+        const fallbackScope = nextScopes[fallbackDeckId];
+        return {
+          ...prev,
+          activeSubjectId: fallbackDeckId,
+          lastDeckBySource: nextLastBySource,
+          lastDeckBySubject: nextLastDeck,
+          ...(activeSubject.id === deckId
+            ? {
+                selectedLessonIds: fallbackScope?.selectedLessonIds ?? [],
+                importance: fallbackScope?.importance ?? 'all',
+              }
+            : {}),
+          subjectScopes: nextScopes,
+        };
+      });
+
       if (target) {
-        setNotice(`教材「${formatDeckFullLabel(target)}」を削除しました`);
+        setNotice(`マイ教材「${formatDeckFullLabel(target)}」を削除しました`);
       }
     },
     [activeSubject.id, customDecks, session.subjectScopes, updateSession]
@@ -721,7 +904,7 @@ export default function App() {
   const isAnyModalOpen =
     settingsOpen || rangePickerOpen || guideOpen || deckStudioOpen;
 
-  // Global mode, range & theme shortcuts (Alt+1 Typing, Alt+2 Review, Alt+3 Progress, Alt+4 Rankings, Alt+L Range, Alt+D Theme)
+  // Global mode, range & theme shortcuts (Alt+1 Typing, Alt+2 Review, Alt+3 Progress, Alt+4 Rankings, Alt+5 Materials, Alt+L Range, Alt+D Theme)
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -753,6 +936,13 @@ export default function App() {
         setGuideOpen(false);
         setDeckStudioOpen(false);
         handleSwitchMode('rankings');
+      } else if (e.key === '5') {
+        e.preventDefault();
+        setSettingsOpen(false);
+        setRangePickerOpen(false);
+        setGuideOpen(false);
+        setDeckStudioOpen(false);
+        handleSwitchMode('materials');
       } else if (e.key.toLowerCase() === 'l') {
         e.preventDefault();
         openRangePicker();
@@ -800,7 +990,32 @@ export default function App() {
 
       {/* Full-Viewport Stage */}
       <main className="flex-1 w-full px-5 sm:px-10 lg:px-16 py-6 sm:py-10 flex flex-col justify-center">
-        {loading ? (
+        {appMode === 'materials' ? (
+          <MaterialsManagerStage
+            subjects={subjects}
+            customDecks={customDecks}
+            activeSubjectId={activeSubject.id}
+            initialTab={materialsInitialTab}
+            progress={progress}
+            forkingDeckId={forkingDeckId}
+            exportingDeckId={exportingDeckId}
+            onStudyDeck={handleStudyDeckFromMaterials}
+            onForkBuiltinDeck={(id) => void handleForkBuiltinDeck(id)}
+            onExportBuiltinTsv={(id) => void handleExportBuiltinTsv(id)}
+            onExportCustomTsv={handleExportCustomTsv}
+            onOpenDeckStudio={handleOpenDeckStudio}
+            onEditCustomDeck={handleEditCustomDeck}
+            onDuplicateCustomDeck={handleDuplicateCustomDeck}
+            onDeleteCustomDeck={handleDeleteCustomDeck}
+          />
+        ) : appMode === 'rankings' ? (
+          <RankingsStage
+            progress={progress}
+            subjects={subjects}
+            activeSubjectId={activeSubject.id}
+            onStartTyping={() => handleSwitchMode('typing')}
+          />
+        ) : loading ? (
           <div className="w-full max-w-4xl mx-auto text-center py-12">
             <p className="text-base text-[#5F6368] dark:text-[#9AA0A6]">読み込み中...</p>
           </div>
@@ -826,8 +1041,11 @@ export default function App() {
             unitPrefix={activeSubject.unitPrefix}
             subjects={subjects}
             activeSubjectId={activeSubject.id}
+            lastDeckBySource={session.lastDeckBySource}
             lastDeckBySubject={session.lastDeckBySubject}
             onSelectSubject={handleSelectSubject}
+            onOpenMaterials={handleOpenMaterials}
+            onOpenDeckStudio={handleOpenDeckStudio}
             progress={progress}
             onUpdateProgress={updateProgress}
             difficulty={session.typingDifficulty}
@@ -841,8 +1059,11 @@ export default function App() {
             lessons={lessons}
             subjects={subjects}
             activeSubject={activeSubject}
+            lastDeckBySource={session.lastDeckBySource}
             lastDeckBySubject={session.lastDeckBySubject}
             onSelectSubject={handleSelectSubject}
+            onOpenMaterials={handleOpenMaterials}
+            onOpenDeckStudio={handleOpenDeckStudio}
             progress={progress}
             onStartLesson={(lessonId) => {
               handleSelectLessonIds([lessonId]);
@@ -855,13 +1076,6 @@ export default function App() {
               handleSwitchMode('typing');
             }}
             onSwitchToReview={() => handleSwitchMode('review')}
-          />
-        ) : appMode === 'rankings' ? (
-          <RankingsStage
-            progress={progress}
-            subjects={subjects}
-            activeSubjectId={activeSubject.id}
-            onStartTyping={() => handleSwitchMode('typing')}
           />
         ) : filteredCards.length === 0 ? (
           <div className="w-full max-w-4xl mx-auto text-center space-y-4 py-12">
@@ -901,8 +1115,10 @@ export default function App() {
             onSelectLessonIds={handleSelectLessonIds}
             subjects={subjects}
             activeSubject={activeSubject}
+            lastDeckBySource={session.lastDeckBySource}
             lastDeckBySubject={session.lastDeckBySubject}
             onSelectSubject={handleSelectSubject}
+            onOpenMaterials={handleOpenMaterials}
             onOpenDeckStudio={handleOpenDeckStudio}
             onEditActiveSubject={
               activeCustomDeck ? handleEditActiveCustomDeck : undefined
@@ -962,10 +1178,11 @@ export default function App() {
         initialTab={deckStudioTab}
         editingDeck={editingCustomDeck}
         existingSubjectNames={existingSubjectNames}
-        defaultSubjectName={activeSubject.subjectName}
+        defaultSubjectName={deckStudioDefaultSubject ?? activeSubject.subjectName}
         onClose={() => {
           setDeckStudioOpen(false);
           setEditingCustomDeck(null);
+          setDeckStudioDefaultSubject(null);
         }}
         onSaveDeck={handleSaveCustomDeck}
         onDeleteDeck={handleDeleteCustomDeck}
@@ -1004,6 +1221,7 @@ export default function App() {
         totalCount={allCards.length}
         deckLabel={activeSubjectFullLabel}
         isCustomDeck={activeSubject.source === 'custom'}
+        onOpenMaterials={handleOpenMaterials}
         onOpenDeckStudio={handleOpenDeckStudio}
         onEditActiveCustomDeck={
           activeCustomDeck ? handleEditActiveCustomDeck : undefined

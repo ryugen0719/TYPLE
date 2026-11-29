@@ -1,7 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Flame, Play, Trophy, Zap } from 'lucide-react';
-import type { SubjectDeckDefinition } from '../types/qa';
-import { DEFAULT_DECK_ID, formatDeckFullLabel } from '../utils/customDecks';
+import type { MaterialSource, SubjectDeckDefinition } from '../types/qa';
+import {
+  DEFAULT_DECK_ID,
+  filterDecksBySource,
+  formatDeckFullLabel,
+} from '../utils/customDecks';
 import type {
   TypingGameRule,
   TypingProgressStore,
@@ -16,6 +20,7 @@ interface RankingsStageProps {
   onStartTyping: () => void;
 }
 
+type SourceFilter = 'all' | MaterialSource;
 type RuleFilter = 'all' | 'standard' | 'time-60';
 type SortMetric = 'score' | 'kps' | 'combo';
 
@@ -61,6 +66,7 @@ export function RankingsStage({
   subjects = [],
   onStartTyping,
 }: RankingsStageProps) {
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [ruleFilter, setRuleFilter] = useState<RuleFilter>('all');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [sortMetric, setSortMetric] = useState<SortMetric>('score');
@@ -70,8 +76,46 @@ export function RankingsStage({
     [progress.recentRuns]
   );
 
+  const subjectMap = useMemo(() => {
+    const map = new Map<string, SubjectDeckDefinition>();
+    for (const s of subjects) {
+      map.set(s.id, s);
+    }
+    return map;
+  }, [subjects]);
+
+  const resolveRunSource = (run: TypingRunRecord): MaterialSource => {
+    const id = run.subjectId ?? DEFAULT_DECK_ID;
+    const def = subjectMap.get(id);
+    if (def) return def.source;
+    return id.includes('/custom_') || id.startsWith('custom_')
+      ? 'custom'
+      : 'builtin';
+  };
+
+  const visibleSubjects = useMemo(
+    () =>
+      sourceFilter === 'all'
+        ? subjects
+        : filterDecksBySource(subjects, sourceFilter),
+    [sourceFilter, subjects]
+  );
+
+  const handleChangeSourceFilter = (next: SourceFilter) => {
+    setSourceFilter(next);
+    if (subjectFilter !== 'all' && next !== 'all') {
+      const target = subjectMap.get(subjectFilter);
+      if (!target || target.source !== next) {
+        setSubjectFilter('all');
+      }
+    }
+  };
+
   const rankedRuns = useMemo(() => {
     const filtered = runs.filter((r) => {
+      if (sourceFilter !== 'all' && resolveRunSource(r) !== sourceFilter) {
+        return false;
+      }
       if (subjectFilter !== 'all') {
         const runSubj = r.subjectId ?? DEFAULT_DECK_ID;
         if (runSubj !== subjectFilter) return false;
@@ -85,7 +129,7 @@ export function RankingsStage({
       if (sortMetric === 'combo') return b.maxCombo - a.maxCombo || b.score - a.score;
       return b.score - a.score || b.keysPerSec - a.keysPerSec;
     });
-  }, [runs, ruleFilter, subjectFilter, sortMetric]);
+  }, [runs, sourceFilter, ruleFilter, subjectFilter, sortMetric, subjectMap]);
 
   return (
     <section
@@ -168,45 +212,79 @@ export function RankingsStage({
         </div>
       </div>
 
-      {/* Optional Material Filter Row */}
-      {subjects.length > 1 && (
-        <div
-          role="group"
-          aria-label="教材で絞り込み"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          <button
-            type="button"
-            aria-pressed={subjectFilter === 'all'}
-            onClick={() => setSubjectFilter('all')}
-            className={`px-3 py-1.5 min-h-[32px] rounded-lg border text-xs transition-colors whitespace-nowrap ${
-              subjectFilter === 'all'
-                ? 'bg-[#245BDB]/10 dark:bg-[#5B87F5]/18 border-[#245BDB]/40 dark:border-[#5B87F5]/50 text-[#245BDB] dark:text-[#8AB0F8] font-bold'
-                : 'bg-white/80 dark:bg-[#1A1D22] border-[#E8EAE6] dark:border-[#2A2E35] text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
-            }`}
+      {/* Source & Material Filter Strip */}
+      <div className="flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="教材区分で絞り込み"
+            data-testid="rankings-source-filter"
+            className="inline-flex items-center gap-1 p-1 bg-[#EEF0EB] dark:bg-[#1A1D22] border border-[#E8EAE6] dark:border-[#2A2E35] rounded-xl"
           >
-            全教材
-          </button>
-          {subjects.map((subj) => {
-            const active = subjectFilter === subj.id;
-            return (
+            {(
+              [
+                { id: 'all', label: 'すべて' },
+                { id: 'builtin', label: '公式教材' },
+                { id: 'custom', label: 'マイ教材' },
+              ] as const
+            ).map((opt) => (
               <button
-                key={subj.id}
+                key={opt.id}
                 type="button"
-                aria-pressed={active}
-                onClick={() => setSubjectFilter(subj.id)}
-                className={`px-3 py-1.5 min-h-[32px] rounded-lg border text-xs transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[#245BDB]/10 dark:bg-[#5B87F5]/18 border-[#245BDB]/40 dark:border-[#5B87F5]/50 text-[#245BDB] dark:text-[#8AB0F8] font-bold'
-                    : 'bg-white/80 dark:bg-[#1A1D22] border-[#E8EAE6] dark:border-[#2A2E35] text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
+                aria-pressed={sourceFilter === opt.id}
+                data-testid={`rankings-source-${opt.id}`}
+                onClick={() => handleChangeSourceFilter(opt.id)}
+                className={`px-3 py-1 min-h-[30px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  sourceFilter === opt.id
+                    ? 'bg-white dark:bg-[#262B33] text-[#202124] dark:text-[#F3F4F2] shadow-xs'
+                    : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
                 }`}
               >
-                {formatDeckFullLabel(subj)}
+                {opt.label}
               </button>
-            );
-          })}
+            ))}
+          </div>
         </div>
-      )}
+
+        {visibleSubjects.length > 1 && (
+          <div
+            role="group"
+            aria-label="教材で絞り込み"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              type="button"
+              aria-pressed={subjectFilter === 'all'}
+              onClick={() => setSubjectFilter('all')}
+              className={`px-3 py-1.5 min-h-[32px] rounded-lg border text-xs transition-colors whitespace-nowrap ${
+                subjectFilter === 'all'
+                  ? 'bg-[#245BDB]/10 dark:bg-[#5B87F5]/18 border-[#245BDB]/40 dark:border-[#5B87F5]/50 text-[#245BDB] dark:text-[#8AB0F8] font-bold'
+                  : 'bg-white/80 dark:bg-[#1A1D22] border-[#E8EAE6] dark:border-[#2A2E35] text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
+              }`}
+            >
+              全教材
+            </button>
+            {visibleSubjects.map((subj) => {
+              const active = subjectFilter === subj.id;
+              return (
+                <button
+                  key={subj.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSubjectFilter(subj.id)}
+                  className={`px-3 py-1.5 min-h-[32px] rounded-lg border text-xs transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#245BDB]/10 dark:bg-[#5B87F5]/18 border-[#245BDB]/40 dark:border-[#5B87F5]/50 text-[#245BDB] dark:text-[#8AB0F8] font-bold'
+                      : 'bg-white/80 dark:bg-[#1A1D22] border-[#E8EAE6] dark:border-[#2A2E35] text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
+                  }`}
+                >
+                  {formatDeckFullLabel(subj)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Filter + Sort Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -344,7 +422,21 @@ export function RankingsStage({
                     <td className="py-3.5 px-2 font-mono text-[#5F6368] dark:text-[#9AA0A6] tabular-nums hidden sm:table-cell">
                       {run.accuracyPct}%
                     </td>
-                    <td className="py-3.5 px-2 text-xs text-[#5F6368] dark:text-[#9AA0A6] max-w-[240px] truncate">
+                    <td className="py-3.5 px-2 text-xs text-[#5F6368] dark:text-[#9AA0A6] max-w-[260px] truncate">
+                      {(() => {
+                        const src = resolveRunSource(run);
+                        return (
+                          <span
+                            className={`mr-1.5 font-mono text-[10px] font-semibold ${
+                              src === 'custom'
+                                ? 'text-[#B8421B] dark:text-[#FF885E]'
+                                : 'text-[#5F6368] dark:text-[#9AA0A6]'
+                            }`}
+                          >
+                            {src === 'custom' ? 'マイ教材' : '公式'}
+                          </span>
+                        );
+                      })()}
                       {run.subjectName && (
                         <>
                           <span className="font-semibold text-[#245BDB] dark:text-[#8AB0F8]">

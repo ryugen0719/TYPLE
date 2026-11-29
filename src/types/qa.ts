@@ -2,7 +2,9 @@ export type ImportanceLevel = '最重要' | '重要' | '標準';
 
 export type MasteryStatus = 'unstudied' | 'mastered' | 'review';
 
-export type AppMode = 'typing' | 'review' | 'progress' | 'rankings';
+export type AppMode = 'typing' | 'review' | 'progress' | 'rankings' | 'materials';
+
+export type MaterialSource = 'builtin' | 'custom';
 
 export type QuestionType = 'term' | 'cloze';
 
@@ -85,10 +87,16 @@ export interface SubjectDeckDefinition {
   shortName: string;
   description: string;
   unitPrefix: UnitPrefix;
-  source: 'builtin' | 'custom';
+  source: MaterialSource;
   inputKind: SubjectInputKind;
   /** Asset path for built-in materials loaded via fetch */
   assetUrl?: string;
+  /** Known card/unit counts for quick display in Materials Library */
+  cardCount?: number;
+  unitCount?: number;
+  /** Provenance metadata when a custom deck was copied from an official material */
+  forkedFromDeckId?: string;
+  forkedFromLabel?: string;
 }
 
 export interface SubjectGroup {
@@ -121,6 +129,9 @@ export interface CustomDeckRecord {
   rawContent: string;
   cardCount: number;
   unitCount: number;
+  /** Provenance metadata when copied from an official material */
+  forkedFromDeckId?: string;
+  forkedFromLabel?: string;
   createdAt: number;
   updatedAt: number;
 }

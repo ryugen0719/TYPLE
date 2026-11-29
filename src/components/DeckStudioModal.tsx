@@ -262,6 +262,8 @@ export function DeckStudioModal({
       description: deckDescription.trim() || undefined,
       unitPrefix,
       rawContent: rawTsv,
+      forkedFromDeckId: editingDeck?.forkedFromDeckId,
+      forkedFromLabel: editingDeck?.forkedFromLabel,
     });
     if (editingDeck) {
       deck.createdAt = editingDeck.createdAt;
@@ -365,8 +367,11 @@ export function DeckStudioModal({
         {/* Header */}
         <div className="px-5 sm:px-6 py-4 border-b border-[#E8EAE6] dark:border-[#2A2E35] flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
-            <p className="font-display text-[11px] font-bold tracking-[0.14em] uppercase text-[#245BDB] dark:text-[#8AB0F8]">
-              DECK STUDIO
+            <p className="text-[11px] font-semibold text-[#245BDB] dark:text-[#8AB0F8]">
+              マイ教材エディタ
+              {editingDeck?.forkedFromLabel
+                ? ` · 公式「${editingDeck.forkedFromLabel}」からコピー`
+                : ''}
             </p>
             <h2
               id="deck-studio-title"
@@ -374,7 +379,7 @@ export function DeckStudioModal({
             >
               {editingDeck
                 ? `教材を編集：${editingDeck.subjectName} · ${editingDeck.name}`
-                : '教材を追加'}
+                : 'マイ教材を追加'}
             </h2>
           </div>
           <button

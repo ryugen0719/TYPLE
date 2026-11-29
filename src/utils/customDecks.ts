@@ -2,6 +2,7 @@ import type {
   CustomCardInput,
   CustomDeckRecord,
   ImportanceLevel,
+  MaterialSource,
   QaCard,
   SubjectDeckDefinition,
   SubjectGroup,
@@ -83,6 +84,8 @@ export const BUILTIN_SUBJECTS: SubjectDeckDefinition[] = [
     source: 'builtin',
     inputKind: 'japanese',
     assetUrl: '/assets/aistudio/______b43325ab.txt',
+    cardCount: 289,
+    unitCount: 14,
   },
   {
     id: 'english/recitation_sentences',
@@ -95,6 +98,8 @@ export const BUILTIN_SUBJECTS: SubjectDeckDefinition[] = [
     source: 'builtin',
     inputKind: 'english',
     assetUrl: '/assets/aistudio/english_grammar_sentences.tsv',
+    cardCount: 554,
+    unitCount: 24,
   },
 ];
 
@@ -127,6 +132,16 @@ export function groupDecksBySubject(
     }
   }
   return Array.from(groupMap.values());
+}
+
+/**
+ * Filter material definitions strictly by source ('builtin' official vs 'custom' user-created).
+ */
+export function filterDecksBySource(
+  decks: SubjectDeckDefinition[],
+  source: MaterialSource
+): SubjectDeckDefinition[] {
+  return decks.filter((d) => d.source === source);
 }
 
 export function isValidUnitPrefix(val: unknown): val is UnitPrefix {
@@ -172,6 +187,10 @@ export function buildAllSubjectsList(
     unitPrefix: d.unitPrefix,
     source: 'custom',
     inputKind: d.inputKind,
+    cardCount: d.cardCount,
+    unitCount: d.unitCount,
+    ...(d.forkedFromDeckId ? { forkedFromDeckId: d.forkedFromDeckId } : {}),
+    ...(d.forkedFromLabel ? { forkedFromLabel: d.forkedFromLabel } : {}),
   }));
   return [...BUILTIN_SUBJECTS, ...customDefs];
 }
@@ -279,6 +298,8 @@ export function createCustomDeckRecord(params: {
   description?: string;
   unitPrefix: UnitPrefix;
   rawContent: string;
+  forkedFromDeckId?: string;
+  forkedFromLabel?: string;
   nowMs?: number;
 }): {
   deck: CustomDeckRecord;
@@ -301,6 +322,8 @@ export function createCustomDeckRecord(params: {
   const sorted = sortCardsChronologically(parsed.cards);
   const unitSet = new Set(sorted.map((c) => c.lessonId));
   const inputKind = inferInputKindFromCards(sorted);
+  const cleanForkId = params.forkedFromDeckId?.trim() || undefined;
+  const cleanForkLabel = params.forkedFromLabel?.trim() || undefined;
 
   const deck: CustomDeckRecord = {
     id,
@@ -316,6 +339,8 @@ export function createCustomDeckRecord(params: {
     rawContent: params.rawContent,
     cardCount: sorted.length,
     unitCount: unitSet.size,
+    ...(cleanForkId ? { forkedFromDeckId: cleanForkId } : {}),
+    ...(cleanForkLabel ? { forkedFromLabel: cleanForkLabel } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -326,6 +351,83 @@ export function createCustomDeckRecord(params: {
     duplicateCount: parsed.duplicateCount,
     skippedLines: parsed.skippedLines,
   };
+}
+
+function makeUniqueCustomDeckName(
+  subjectId: string,
+  baseName: string,
+  suffixLabel: string,
+  existingCustomDecks: CustomDeckRecord[]
+): string {
+  const usedNames = new Set(
+    existingCustomDecks
+      .filter((d) => d.subjectId === subjectId)
+      .map((d) => d.name.trim())
+  );
+  const firstCandidate = `${baseName}（${suffixLabel}）`;
+  if (!usedNames.has(firstCandidate)) return firstCandidate;
+  let n = 2;
+  while (usedNames.has(`${baseName}（${suffixLabel} ${n}）`)) {
+    n += 1;
+  }
+  return `${baseName}（${suffixLabel} ${n}）`;
+}
+
+/**
+ * Copy (fork) an official built-in material into an editable CustomDeckRecord
+ * under the same 教科名, preserving provenance metadata and isolating card IDs.
+ */
+export function createForkedCustomDeck(params: {
+  sourceDeck: SubjectDeckDefinition;
+  rawContent: string;
+  existingCustomDecks: CustomDeckRecord[];
+  nowMs?: number;
+}): CustomDeckRecord {
+  const name = makeUniqueCustomDeckName(
+    params.sourceDeck.subjectId,
+    params.sourceDeck.name,
+    'カスタム',
+    params.existingCustomDecks
+  );
+  const { deck } = createCustomDeckRecord({
+    subjectName: params.sourceDeck.subjectName,
+    name,
+    description: params.sourceDeck.description,
+    unitPrefix: params.sourceDeck.unitPrefix,
+    rawContent: params.rawContent,
+    forkedFromDeckId: params.sourceDeck.id,
+    forkedFromLabel: formatDeckFullLabel(params.sourceDeck),
+    nowMs: params.nowMs,
+  });
+  return deck;
+}
+
+/**
+ * Duplicate an existing custom deck into a new independent copy with a fresh ID.
+ */
+export function createDuplicatedCustomDeck(
+  source: CustomDeckRecord,
+  existingCustomDecks: CustomDeckRecord[],
+  nowMs?: number
+): CustomDeckRecord {
+  const cleanBase = source.name.replace(/（コピー(?:\s+\d+)?）$/, '').trim() || source.name;
+  const name = makeUniqueCustomDeckName(
+    source.subjectId,
+    cleanBase,
+    'コピー',
+    existingCustomDecks
+  );
+  const { deck } = createCustomDeckRecord({
+    subjectName: source.subjectName,
+    name,
+    description: source.description,
+    unitPrefix: source.unitPrefix,
+    rawContent: source.rawContent,
+    forkedFromDeckId: source.forkedFromDeckId,
+    forkedFromLabel: source.forkedFromLabel,
+    nowMs,
+  });
+  return deck;
 }
 
 export function sanitizeCustomDeckRecord(raw: unknown): CustomDeckRecord | null {
@@ -364,6 +466,15 @@ export function sanitizeCustomDeckRecord(raw: unknown): CustomDeckRecord | null 
       ? obj.subjectId.trim()
       : resolveSubjectId(cleanSubjectName);
 
+  const forkedFromDeckId =
+    typeof obj.forkedFromDeckId === 'string' && obj.forkedFromDeckId.trim()
+      ? obj.forkedFromDeckId.trim()
+      : undefined;
+  const forkedFromLabel =
+    typeof obj.forkedFromLabel === 'string' && obj.forkedFromLabel.trim()
+      ? obj.forkedFromLabel.trim()
+      : undefined;
+
   return {
     id: obj.id.trim(),
     subjectId: cleanSubjectId,
@@ -382,6 +493,8 @@ export function sanitizeCustomDeckRecord(raw: unknown): CustomDeckRecord | null 
     rawContent: obj.rawContent,
     cardCount: parsed.cards.length,
     unitCount,
+    ...(forkedFromDeckId ? { forkedFromDeckId } : {}),
+    ...(forkedFromLabel ? { forkedFromLabel } : {}),
     createdAt:
       typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt)
         ? obj.createdAt
@@ -456,4 +569,23 @@ export function generateDeckTemplateTsv(): string {
     'DNAの二重らせん構造を提唱した2人は？\tワトソン、クリック\t単元_2_遺伝子の働き\tわとそん／くりっく',
     '〜を楽しみに待つ（熟語）\tlook forward to\tUnit_1_重要熟語\t',
   ].join('\n');
+}
+
+/**
+ * Trigger a browser UTF-8 TSV file download for any official or custom material.
+ */
+export function downloadTsvFile(filenameBase: string, content: string): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const safeName = filenameBase.replace(/[/\\?%*:|"<>]/g, '_').trim() || 'typle-deck';
+  const blob = new Blob([content], {
+    type: 'text/tab-separated-values;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = safeName.endsWith('.tsv') ? safeName : `${safeName}.tsv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }

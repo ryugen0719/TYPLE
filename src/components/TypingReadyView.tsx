@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type {
   LessonSummary,
+  MaterialSource,
   QaCard,
   SubjectDeckDefinition,
   TypingDifficulty,
@@ -64,8 +65,10 @@ type NumberedLesson = LessonSummary & { lessonNumber: number };
 interface TypingReadyViewProps {
   subjects: SubjectDeckDefinition[];
   activeSubject: SubjectDeckDefinition;
+  lastDeckBySource?: Partial<Record<MaterialSource, string>>;
   lastDeckBySubject?: Record<string, string>;
   onSelectSubject: (subjectId: string) => void;
+  onOpenMaterials?: (initialTab?: MaterialSource) => void;
   onOpenDeckStudio: (mode?: 'editor' | 'import') => void;
   onEditActiveSubject?: () => void;
   progress: TypingProgressStore;
@@ -117,8 +120,10 @@ interface TypingReadyViewProps {
 export function TypingReadyView({
   subjects,
   activeSubject,
+  lastDeckBySource,
   lastDeckBySubject,
   onSelectSubject,
+  onOpenMaterials,
   onOpenDeckStudio,
   onEditActiveSubject,
   progress,
@@ -254,6 +259,7 @@ export function TypingReadyView({
       <SubjectSwitcherBar
         subjects={subjects}
         activeSubjectId={activeSubject.id}
+        lastDeckBySource={lastDeckBySource}
         lastDeckBySubject={lastDeckBySubject}
         onSelectSubject={onSelectSubject}
         variant="home"
@@ -261,7 +267,8 @@ export function TypingReadyView({
         ariaLabel="教科の切替"
         showEditButton={activeSubject.source === 'custom'}
         onEditActiveSubject={onEditActiveSubject}
-        onAddSubject={() => onOpenDeckStudio('editor')}
+        onOpenMaterials={onOpenMaterials}
+        onOpenDeckStudio={onOpenDeckStudio}
       />
 
       {/* Zone 1: Subject / Material Breadcrumb + Focal Course Title + Quiet Progress Line + Primary Start CTA */}

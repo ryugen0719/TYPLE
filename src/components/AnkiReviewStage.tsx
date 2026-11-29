@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type {
   ClozeSegment,
+  MaterialSource,
   QaCard,
   SubjectDeckDefinition,
   TypingDifficulty,
@@ -28,7 +29,7 @@ import {
 import {
   createTypingTarget,
   getDisplayGuide,
-  isAtWordSpaceBoundary,
+  isEnglishTypingTarget,
   processTypingKey,
   type RomajiState,
 } from '../utils/romajiEngine';
@@ -81,8 +82,11 @@ interface AnkiReviewStageProps {
   unitPrefix?: UnitPrefix;
   subjects?: SubjectDeckDefinition[];
   activeSubjectId?: string;
+  lastDeckBySource?: Partial<Record<MaterialSource, string>>;
   lastDeckBySubject?: Record<string, string>;
   onSelectSubject?: (subjectId: string) => void;
+  onOpenMaterials?: (initialTab?: MaterialSource) => void;
+  onOpenDeckStudio?: (mode?: 'editor' | 'import') => void;
   progress: TypingProgressStore;
   onUpdateProgress: (next: TypingProgressStore) => void;
   difficulty: TypingDifficulty;
@@ -99,8 +103,11 @@ export function AnkiReviewStage({
   unitPrefix = '授業',
   subjects = [],
   activeSubjectId,
+  lastDeckBySource,
   lastDeckBySubject,
   onSelectSubject,
+  onOpenMaterials,
+  onOpenDeckStudio,
   progress,
   onUpdateProgress,
   difficulty,
@@ -142,6 +149,15 @@ export function AnkiReviewStage({
   const [romajiState, setRomajiState] = useState<RomajiState | null>(null);
   const [multiAnswerState, setMultiAnswerState] =
     useState<MultiAnswerState | null>(null);
+  const isEnglishTarget = useMemo(
+    () =>
+      multiAnswerState
+        ? multiAnswerState.candidates.some((c) =>
+            isEnglishTypingTarget(c.romaji)
+          )
+        : isEnglishTypingTarget(romajiState),
+    [multiAnswerState, romajiState]
+  );
   const [hintLevel, setHintLevel] = useState<0 | 1 | 2 | 3>(0);
   const [missFlashCount, setMissFlashCount] = useState<number>(0);
   const [lastWrongKey, setLastWrongKey] = useState<string | null>(null);
@@ -567,13 +583,12 @@ export function AnkiReviewStage({
         return;
       }
       if (e.code === 'Space') {
-        if (!multiAnswerState && romajiState && isAtWordSpaceBoundary(romajiState)) {
-          e.preventDefault();
-          handleTypingCharacter(' ');
-          return;
-        }
         e.preventDefault();
-        handleAdvanceHint();
+        if (isEnglishTarget) {
+          handleTypingCharacter(' ');
+        } else {
+          handleAdvanceHint();
+        }
         return;
       }
       if (e.key === 'Tab') {
@@ -602,6 +617,7 @@ export function AnkiReviewStage({
     handleAdvanceHint,
     handleRateCard,
     handleTypingCharacter,
+    isEnglishTarget,
     isModalOpen,
     multiAnswerState,
     onSwitchToTyping,
@@ -640,8 +656,11 @@ export function AnkiReviewStage({
           <SubjectSwitcherBar
             subjects={subjects}
             activeSubjectId={activeSubjectId ?? ''}
+            lastDeckBySource={lastDeckBySource}
             lastDeckBySubject={lastDeckBySubject}
             onSelectSubject={onSelectSubject}
+            onOpenMaterials={onOpenMaterials}
+            onOpenDeckStudio={onOpenDeckStudio}
             variant="compact"
             testIdPrefix="review"
             ariaLabel="復習教科の切替"
@@ -1229,8 +1248,14 @@ export function AnkiReviewStage({
                 const val = e.target.value;
                 if (!val) return;
                 for (const ch of val) {
-                  if (/^[a-zA-Z0-9'.-]$/.test(ch)) handleTypingCharacter(ch);
-                  else setImeWarning(true);
+                  if (ch === ' ') {
+                    if (isEnglishTarget) handleTypingCharacter(' ');
+                    else handleAdvanceHint();
+                  } else if (/^[a-zA-Z0-9'.-]$/.test(ch)) {
+                    handleTypingCharacter(ch);
+                  } else {
+                    setImeWarning(true);
+                  }
                 }
               }}
               className="sr-only"
@@ -1351,21 +1376,30 @@ export function AnkiReviewStage({
                   </p>
                 )}
                 <div className="font-reading text-3xl sm:text-[36px] font-bold tracking-wider min-h-[44px] flex items-center flex-wrap">
-                  <span className="text-slate-900 dark:text-slate-100">
+                  <span className="text-slate-900 dark:text-slate-100 whitespace-pre-wrap">
                     {guide.typedKana}
                   </span>
                   {hintLevel >= 1 && (
-                    <span className="text-slate-400 dark:text-slate-500">
-                      {guide.remainingKana.slice(
-                        0,
-                        hintLevel === 1 ? 1 : guide.remainingKana.length
-                      )}
+                    <span className="text-slate-400 dark:text-slate-500 whitespace-pre-wrap">
+                      {(() => {
+                        const raw = guide.remainingKana.slice(
+                          0,
+                          hintLevel === 1 ? 1 : guide.remainingKana.length
+                        );
+                        return raw.startsWith(' ') ? '␣' + raw.slice(1) : raw;
+                      })()}
                     </span>
                   )}
                   {hintLevel === 0 && guide.remainingKana.length > 0 && (
-                    <span className="inline-flex items-center gap-2 ml-1.5">
-                      {Array.from({ length: guide.remainingKana.length }).map(
-                        (_, i) => (
+                    <span className="inline-flex items-center flex-wrap gap-2 ml-1.5">
+                      {Array.from(guide.remainingKana).map((ch, i) =>
+                        ch === ' ' ? (
+                          <span
+                            key={i}
+                            aria-hidden="true"
+                            className="inline-block w-3"
+                          />
+                        ) : (
                           <span
                             key={i}
                             className="inline-block w-4 h-[2px] rounded-full bg-slate-300 dark:bg-slate-600"
@@ -1382,7 +1416,7 @@ export function AnkiReviewStage({
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-mono text-lg tracking-wide flex items-center flex-wrap">
-                <span className="font-bold text-blue-700 dark:text-blue-400">
+                <span className="font-bold text-blue-700 dark:text-blue-400 whitespace-pre-wrap">
                   {guide.typedRomaji}
                 </span>
                 <span
@@ -1391,18 +1425,24 @@ export function AnkiReviewStage({
                 />
                 {lastWrongKey && (
                   <span className="text-sm font-bold text-rose-600 dark:text-rose-400 mr-1.5">
-                    ✗{lastWrongKey}
+                    ✗{lastWrongKey === ' ' ? 'Space' : lastWrongKey}
                   </span>
                 )}
                 {hintLevel >= 1 ? (
-                  <span className="text-slate-400 dark:text-slate-500">
+                  <span className="text-slate-400 dark:text-slate-500 whitespace-pre-wrap">
                     {hintLevel === 1
-                      ? guide.nextExpectedChar
-                      : guide.remainingRomaji}
+                      ? guide.nextExpectedChar === ' '
+                        ? '␣ (Space)'
+                        : guide.nextExpectedChar
+                      : guide.remainingRomaji.startsWith(' ')
+                        ? '␣' + guide.remainingRomaji.slice(1)
+                        : guide.remainingRomaji}
                   </span>
                 ) : !guide.typedRomaji ? (
                   <span className="text-xs font-sans text-slate-400 dark:text-slate-500 ml-1">
-                    ローマ字で入力
+                    {isEnglishTarget
+                      ? '英語で入力（単語間は Space）'
+                      : 'ローマ字で入力'}
                   </span>
                 ) : null}
               </div>

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   createTypingTarget,
   getDisplayGuide,
+  isAtWordSpaceBoundary,
+  isEnglishTypingTarget,
   processTypingKey,
   tokenizeReading,
 } from './romajiEngine';
@@ -83,4 +85,40 @@ test('recovers cleanly after mistyped keys and reports accurate display guide', 
 test('ignores separator punctuation during tokenization', () => {
   const tokens = tokenizeReading('さん・いちどくりつうんどう');
   assert.equal(tokens.map((t) => t.kana).join(''), 'さんいちどくりつうんどう');
+});
+
+test('detects English typing targets and enforces strict Space positions', () => {
+  assert.equal(isEnglishTypingTarget(createTypingTarget('She is a teacher.')), true);
+  assert.equal(isEnglishTypingTarget(createTypingTarget('apple')), true);
+  assert.equal(isEnglishTypingTarget(createTypingTarget('wasp')), true);
+  assert.equal(isEnglishTypingTarget(createTypingTarget('しゅけんこっかたいせい')), false);
+  assert.equal(isEnglishTypingTarget(createTypingTarget('1924ねんいみんほう')), false);
+
+  let state = createTypingTarget('She is a teacher.');
+  // Leading space is rejected
+  assert.equal(processTypingKey(state, ' ').matched, false);
+  // Type "she"
+  for (const ch of 'she') {
+    const res = processTypingKey(state, ch);
+    assert.equal(res.matched, true);
+    state = res.nextState;
+  }
+  assert.equal(isAtWordSpaceBoundary(state), true);
+  assert.equal(getDisplayGuide(state).nextExpectedChar, ' ');
+  // Typing 'i' without Space first is a miss
+  assert.equal(processTypingKey(state, 'i').matched, false);
+  // Pressing Space advances past the boundary
+  const sp = processTypingKey(state, ' ');
+  assert.equal(sp.matched, true);
+  state = sp.nextState;
+  assert.equal(isAtWordSpaceBoundary(state), false);
+  // Double space is a miss
+  assert.equal(processTypingKey(state, ' ').matched, false);
+  // Finish sentence
+  for (const ch of 'is a teacher') {
+    const res = processTypingKey(state, ch);
+    assert.equal(res.matched, true, `Expected match for "${ch}"`);
+    state = res.nextState;
+  }
+  assert.equal(state.completed, true);
 });
