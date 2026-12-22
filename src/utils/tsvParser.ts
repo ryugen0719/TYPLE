@@ -354,6 +354,39 @@ export const HISTORICAL_ALIAS_MAP: Record<string, AnswerPart[]> = {
   KKK: [{ text: 'クー・クラックス・クラン', reading: 'くーくらっくすくらん' }],
   // Lesson 33
   男子普通選挙法: [{ text: '普通選挙法', reading: 'ふつうせんきょほう' }],
+  // Lesson 34
+  株の売買: [{ text: '投機', reading: 'とうき' }],
+  ニューディール: [{ text: '新規まき直し', reading: 'しんきまきなおし' }],
+  全国産業復興法: [{ text: 'NIRA', reading: 'nira' }],
+  農業調整法: [{ text: 'AAA', reading: 'aaa' }],
+  テネシー川流域開発公社: [{ text: 'TVA', reading: 'tva' }],
+  イギリス連邦経済会議: [{ text: 'オタワ会議', reading: 'おたわかいぎ' }],
+  ブロック経済圏: [{ text: 'ブロック経済', reading: 'ぶろっくけいざい' }],
+  大規模な粛清: [{ text: '大粛清', reading: 'だいしゅくせい' }],
+  // Lesson 35
+  ナチ党: [
+    {
+      text: '国民社会主義ドイツ労働者党',
+      reading: 'こくみんしゃかいしゅぎどいつろうどうしゃとう',
+    },
+  ],
+  総統: [{ text: 'フューラー', reading: 'ふゅーらー' }],
+  // Lesson 39
+  フランス領インドシナ北部: [{ text: '北部仏印', reading: 'ほくぶふついん' }],
+  アジア太平洋戦争: [{ text: '太平洋戦争', reading: 'たいへいようせんそう' }],
+  // Lesson 41
+  国際通貨基金: [{ text: 'IMF', reading: 'imf' }],
+  国際復興開発銀行: [
+    { text: 'IBRD', reading: 'ibrd' },
+    { text: '世界銀行', reading: 'せかいぎんこう' },
+  ],
+  GATT: [
+    {
+      text: '関税と貿易に関する一般協定',
+      reading: 'かんぜいとぼうえきにかんするいっぱんきょうてい',
+    },
+  ],
+  WTO: [{ text: '世界貿易機関', reading: 'せかいぼうえききかん' }],
 };
 
 /**

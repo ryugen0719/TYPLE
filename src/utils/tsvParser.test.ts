@@ -110,7 +110,7 @@ test('parseAnkiTsv skips header directives, cleans parentheses, and parses optio
   );
 });
 
-test('bundled history deck has 289 clean cards with verified readings and completable typing targets', () => {
+test('bundled history deck has 521 clean cards across 21 lessons with verified readings and completable typing targets', () => {
   const filePath = path.resolve(
     process.cwd(),
     'public/assets/aistudio/______b43325ab.txt'
@@ -118,12 +118,17 @@ test('bundled history deck has 289 clean cards with verified readings and comple
   const raw = fs.readFileSync(filePath, 'utf-8');
   const parsed = parseAnkiTsv(raw);
 
-  assert.equal(parsed.cards.length, 289);
+  assert.equal(parsed.cards.length, 521);
   assert.equal(parsed.duplicateCount, 0);
   assert.equal(parsed.skippedLines, 0);
 
   const lessonNumbers = new Set(parsed.cards.map((c) => c.lessonNumber));
-  for (let n = 20; n <= 33; n += 1) {
+  const expectedLessons = [
+    20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 39,
+    40, 41,
+  ];
+  assert.equal(lessonNumbers.size, expectedLessons.length);
+  for (const n of expectedLessons) {
     assert.ok(lessonNumbers.has(n), `Expected lesson ${n} to be present`);
   }
 
@@ -140,7 +145,16 @@ test('bundled history deck has 289 clean cards with verified readings and comple
 
     if (card.questionType === 'term') {
       termCount += 1;
-      assertCompletableReading(card.reading, `term "${card.answer}"`);
+      if (card.answerParts) {
+        for (const part of card.answerParts) {
+          assertCompletableReading(
+            part.reading,
+            `part "${part.text}" of "${card.answer}"`
+          );
+        }
+      } else {
+        assertCompletableReading(card.reading, `term "${card.answer}"`);
+      }
     } else {
       clozeCount += 1;
       const blanks = (card.clozeSegments ?? []).filter((s) => s.kind === 'blank');
@@ -162,13 +176,13 @@ test('bundled history deck has 289 clean cards with verified readings and comple
     }
   }
 
-  assert.equal(termCount, 249);
-  assert.equal(clozeCount, 40);
+  assert.equal(termCount, 422);
+  assert.equal(clozeCount, 99);
 
   const aliasCards = parsed.cards.filter((c) => c.aliases && c.aliases.length > 0);
   assert.ok(
-    aliasCards.length >= 25,
-    `Expected at least 25 bundled historical alias cards, got ${aliasCards.length}`
+    aliasCards.length >= 40,
+    `Expected at least 40 bundled historical alias cards, got ${aliasCards.length}`
   );
   for (const card of aliasCards) {
     for (const alias of card.aliases!) {
@@ -179,6 +193,21 @@ test('bundled history deck has 289 clean cards with verified readings and comple
       );
     }
   }
+
+  // Verify specific new aliases & digraph typing (e.g. フューラー -> fyu-ra-)
+  const fuhrerCard = parsed.cards.find((c) => c.answer === '総統');
+  assert.ok(fuhrerCard, 'Expected 総統 card in lesson 35');
+  assert.ok(
+    fuhrerCard.aliases?.some((a) => a.text === 'フューラー'),
+    'Expected フューラー alias on 総統 card'
+  );
+  let state = createTypingTarget('ふゅーらー');
+  for (const ch of 'fyu-ra-') {
+    const res = processTypingKey(state, ch);
+    assert.equal(res.matched, true);
+    state = res.nextState;
+  }
+  assert.equal(state.completed, true);
 });
 
 test('parseAnkiTsv supports optional 6th column custom aliases', () => {
