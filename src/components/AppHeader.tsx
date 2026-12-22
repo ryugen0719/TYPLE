@@ -59,15 +59,21 @@ export function AppHeader({
   return (
     <header className="w-full border-b border-[#E8EAE6] dark:border-[#2A2E35] bg-[#F7F8F5]/95 dark:bg-[#121417]/95 backdrop-blur-xs sticky top-0 z-30 shrink-0">
       <div className="w-full max-w-5xl mx-auto px-5 sm:px-8 h-13 sm:h-14 flex items-center justify-between sm:grid sm:grid-cols-[1fr_auto_1fr] gap-4 sm:gap-8">
-        {/* Zone 1: Single-Element Brand Wordmark */}
+        {/* Zone 1: Brand Mark + Wordmark */}
         <div className="flex items-center justify-self-start">
           <button
             type="button"
             data-testid="brand-wordmark"
             onClick={() => onSwitchMode('typing')}
-            className="font-display text-lg sm:text-xl font-extrabold tracking-[-0.04em] text-[#202124] dark:text-[#F3F4F2] hover:opacity-75 transition-opacity whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-[#5B87F5] rounded"
+            className="inline-flex items-center gap-2 font-display text-lg sm:text-xl font-extrabold tracking-[-0.04em] text-[#202124] dark:text-[#F3F4F2] hover:opacity-80 transition-opacity whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-[#5B87F5] rounded-md"
           >
-            TYPLE
+            <img
+              src="/favicon.svg"
+              alt=""
+              aria-hidden="true"
+              className="w-6 h-6 sm:w-6.5 sm:h-6.5 shrink-0 select-none"
+            />
+            <span>TYPLE</span>
           </button>
         </div>
 
