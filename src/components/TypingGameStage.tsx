@@ -4,6 +4,7 @@ import {
   Flame,
   HelpCircle,
   Keyboard,
+  Layers,
   Pause,
   Play,
   RotateCcw,
@@ -53,6 +54,7 @@ import {
   playKeyHit,
   playKeyMiss,
   playMoraCommit,
+  playReviewEnroll,
   playRoundComplete,
   type CardClearSfxTier,
 } from '../utils/typingSfx';
@@ -79,7 +81,11 @@ import {
   type TypingOrderMode,
   type TypingProgressStore,
 } from '../utils/typingProgress';
-import { isCardMemoryMiss } from '../utils/ankiSrs';
+import {
+  enrollCardInReviewDeck,
+  getCardSrsState,
+  isCardMemoryMiss,
+} from '../utils/ankiSrs';
 import {
   TypingFxCanvas,
   type TypingFxCanvasHandle,
@@ -140,6 +146,10 @@ interface TypingGameStageProps {
   onSwitchToReview?: () => void;
   onToggleTypingSfx: () => void;
   onOpenRange: () => void;
+  onTriggerReviewFlight?: (
+    label: string,
+    fromRect?: { left: number; top: number; width: number; height: number } | null
+  ) => void;
 }
 
 const TIME_ATTACK_MS = 60_000;
@@ -193,6 +203,7 @@ export function TypingGameStage({
   onSwitchToReview,
   onToggleTypingSfx,
   onOpenRange,
+  onTriggerReviewFlight,
 }: TypingGameStageProps) {
   const unitPrefix = activeSubject.unitPrefix;
   const [phase, setPhase] = useState<GamePhase>('ready');
@@ -811,6 +822,21 @@ export function TypingGameStage({
         } else {
           setEnrolledReviewHint(true);
         }
+        const rect = answerBoxRef.current?.getBoundingClientRect();
+        onTriggerReviewFlight?.(
+          outcome.card.answer,
+          rect
+            ? {
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+              }
+            : null
+        );
+        if (typingSfx) {
+          playReviewEnroll();
+        }
       }
 
       const executeAdvance = () => {
@@ -874,9 +900,11 @@ export function TypingGameStage({
       loadCardTarget,
       memoryRequeue,
       onChangeLessonCursor,
+      onTriggerReviewFlight,
       onUpdateProgress,
       orderMode,
       triggerFloatingPop,
+      typingSfx,
     ]
   );
 
@@ -1718,6 +1746,40 @@ export function TypingGameStage({
     setPhase('ready');
   };
 
+  const handleManualEnrollReview = useCallback(
+    (
+      card: QaCard,
+      fromRect: { left: number; top: number; width: number; height: number } | null
+    ) => {
+      const nextStore = enrollCardInReviewDeck(progressRef.current, card.id);
+      progressRef.current = nextStore;
+      onUpdateProgress(nextStore);
+      onTriggerReviewFlight?.(card.answer, fromRect);
+      if (typingSfx) {
+        playReviewEnroll();
+      }
+    },
+    [onTriggerReviewFlight, onUpdateProgress, typingSfx]
+  );
+
+  const previewCard = useMemo(() => {
+    if (eligibleCards.length === 0) return null;
+    if (orderMode === 'lesson') {
+      return eligibleCards[safeLessonCursor] ?? eligibleCards[0];
+    }
+    return eligibleCards[0];
+  }, [eligibleCards, orderMode, safeLessonCursor]);
+
+  const firstCardByLessonNumber = useMemo(() => {
+    const map: Record<number, QaCard> = {};
+    for (const card of allCards) {
+      if (card.lessonNumber !== null && !map[card.lessonNumber]) {
+        map[card.lessonNumber] = card;
+      }
+    }
+    return map;
+  }, [allCards]);
+
   // --- READY SCREEN ---
   if (phase === 'ready') {
     return (
@@ -1755,6 +1817,8 @@ export function TypingGameStage({
         typingSfx={typingSfx}
         showOptions={showOptions}
         reviewDueCount={reviewDueCount}
+        previewCard={previewCard}
+        firstCardByLessonNumber={firstCardByLessonNumber}
         onToggleShowOptions={() => setShowOptions((prev) => !prev)}
         onStartDefaultRound={handleStartDefaultRound}
         onStartWeakDrill={() =>
@@ -1815,6 +1879,7 @@ export function TypingGameStage({
           reviewCards={reviewCards}
           reviewDueCount={reviewDueCount}
           onOpenReviewDeck={onSwitchToReview}
+          onEnrollCardToReview={handleManualEnrollReview}
           selectedReviewIndex={selectedReviewIndex}
           onSelectReviewIndex={setSelectedReviewIndex}
           nextChronologicalRangeLabel={nextChronologicalRangeLabel}
@@ -3174,23 +3239,58 @@ export function TypingGameStage({
             )}
           </div>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            data-testid="typing-skip-btn"
-            disabled={cardTransition !== 'active'}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              handleEscMemorizeOrSkip();
-            }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 -mr-2.5 min-h-[40px] rounded-lg text-xs sm:text-sm font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229] hover:text-[#202124] dark:hover:text-[#F3F4F2] disabled:opacity-35 transition-colors whitespace-nowrap shrink-0"
-          >
-            <SkipForward className="w-4 h-4" aria-hidden="true" />
-            <span>{echoMode ? 'パスして次へ' : '見て打って覚える'}</span>
-            <span className="font-mono text-[11px] opacity-70 ml-1 hidden sm:inline">
-              Esc
-            </span>
-          </button>
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {(() => {
+              const isInReview =
+                getCardSrsState(progress.cardRecords[currentCard.id]) ===
+                'relearning';
+              return (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="typing-manual-review-btn"
+                  disabled={isInReview}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    handleManualEnrollReview(currentCard, {
+                      left: r.left,
+                      top: r.top,
+                      width: r.width,
+                      height: r.height,
+                    });
+                    setEnrolledReviewHint(true);
+                  }}
+                  aria-label="このカードを復習デッキに入れる"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] rounded-lg text-xs sm:text-sm font-medium transition-all whitespace-nowrap shrink-0 ${
+                    isInReview
+                      ? 'text-[#B8421B] dark:text-[#FF885E] opacity-75 cursor-default'
+                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#FF885E]/10 hover:text-[#B8421B] dark:hover:text-[#FF885E] active:scale-95'
+                  }`}
+                >
+                  <Layers className="w-4 h-4" aria-hidden="true" />
+                  <span>{isInReview ? '復習済' : '復習へ'}</span>
+                </button>
+              );
+            })()}
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="typing-skip-btn"
+              disabled={cardTransition !== 'active'}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                handleEscMemorizeOrSkip();
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 -mr-2.5 min-h-[40px] rounded-lg text-xs sm:text-sm font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#EEF0EB] dark:hover:bg-[#1E2229] hover:text-[#202124] dark:hover:text-[#F3F4F2] disabled:opacity-35 transition-colors whitespace-nowrap shrink-0"
+            >
+              <SkipForward className="w-4 h-4" aria-hidden="true" />
+              <span>{echoMode ? 'パスして次へ' : '見て打って覚える'}</span>
+              <span className="font-mono text-[11px] opacity-70 ml-1 hidden sm:inline">
+                Esc
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Focused Pause Modal (100% Keyboard) */}

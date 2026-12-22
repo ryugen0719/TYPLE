@@ -768,6 +768,36 @@ export function playRoundComplete(
 }
 
 /**
+ * Gentle two-note ascending tuck cue when a card flies into the Review Deck.
+ * Warm and reassuring — signals "saved for later" rather than an error buzz.
+ */
+export function playReviewEnroll(): void {
+  const bus = getAudioBus();
+  if (!bus) return;
+
+  try {
+    playWarmPluck(bus, 523.25, {
+      durationSec: 0.14,
+      volume: 0.032,
+      delaySec: 0,
+      pan: -0.1,
+      shimmer: 0.45,
+      reverb: 0.42,
+    });
+    playWarmPluck(bus, 783.99, {
+      durationSec: 0.22,
+      volume: 0.036,
+      delaySec: 0.085,
+      pan: 0.08,
+      shimmer: 0.62,
+      reverb: 0.56,
+    });
+  } catch {
+    // Ignore audio scheduling errors
+  }
+}
+
+/**
  * Audition sample for SettingsDrawer: crisp 3-keystroke burst + No-Hint Perfect chord.
  */
 export function playSfxPreview(): void {

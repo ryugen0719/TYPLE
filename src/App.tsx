@@ -61,6 +61,11 @@ import { LearningProgressStage } from './components/LearningProgressStage';
 import { MaterialsManagerStage } from './components/MaterialsManagerStage';
 import { RangePickerModal } from './components/RangePickerModal';
 import { RankingsStage } from './components/RankingsStage';
+import {
+  ReviewEnrollFlight,
+  resolveReviewTabCoordinates,
+  type ReviewFlightItem,
+} from './components/ReviewEnrollFlight';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { TypingGameStage } from './components/TypingGameStage';
 
@@ -231,6 +236,34 @@ export default function App() {
     },
     []
   );
+
+  const [reviewFlights, setReviewFlights] = useState<ReviewFlightItem[]>([]);
+  const [reviewPulseKey, setReviewPulseKey] = useState(0);
+  const reviewFlightSeqRef = useRef(0);
+
+  const handleTriggerReviewFlight = useCallback(
+    (label: string, fromRect?: { left: number; top: number; width: number; height: number } | null) => {
+      const target = resolveReviewTabCoordinates();
+      const fromX = fromRect
+        ? fromRect.left + fromRect.width / 2
+        : window.innerWidth * 0.5;
+      const fromY = fromRect
+        ? fromRect.top + fromRect.height / 2
+        : window.innerHeight * 0.48;
+      reviewFlightSeqRef.current += 1;
+      const id = reviewFlightSeqRef.current;
+      setReviewFlights((prev) => [
+        ...prev.slice(-4),
+        { id, label, fromX, fromY, toX: target.x, toY: target.y },
+      ]);
+    },
+    []
+  );
+
+  const handleReviewFlightComplete = useCallback((id: number) => {
+    setReviewFlights((prev) => prev.filter((item) => item.id !== id));
+    setReviewPulseKey((prev) => prev + 1);
+  }, []);
 
   // Sync progress, session, custom decks & theme across browser tabs in real time
   useEffect(() => {
@@ -966,6 +999,7 @@ export default function App() {
       <AppHeader
         appMode={appMode}
         reviewDueCount={reviewDueCount}
+        reviewPulseKey={reviewPulseKey}
         settingsOpen={settingsOpen}
         onSwitchMode={handleSwitchMode}
         onOpenSettings={() => openSettingsAt('audio')}
@@ -1132,9 +1166,15 @@ export default function App() {
               handleUpdateSettings({ typingSfx: !settings.typingSfx })
             }
             onOpenRange={openRangePicker}
+            onTriggerReviewFlight={handleTriggerReviewFlight}
           />
         )}
       </main>
+
+      <ReviewEnrollFlight
+        flights={reviewFlights}
+        onFlightComplete={handleReviewFlightComplete}
+      />
 
       {/* Quiet Institutional Educational Footer */}
       <footer

@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import type { TypingRank } from '../utils/typingProgress';
 
 export interface TypingFxCanvasHandle {
   emitKeySpark: (x: number, y: number, comboTier: 0 | 1 | 2 | 3) => void;
@@ -10,6 +11,12 @@ export interface TypingFxCanvasHandle {
     isPerfect: boolean
   ) => void;
   emitComboWave: (x: number, y: number, comboTier: 0 | 1 | 2 | 3) => void;
+  emitRoundCelebration: (
+    centerX: number,
+    centerY: number,
+    rank: TypingRank,
+    isNewBest: boolean
+  ) => void;
 }
 
 interface LightNeedle {
@@ -50,9 +57,30 @@ interface SweepBeam {
   thickness: number;
 }
 
-const MAX_NEEDLES = 96;
-const MAX_GLOWS = 12;
-const MAX_BEAMS = 8;
+interface CelebrationTile {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  w: number;
+  h: number;
+  angle: number;
+  vAngle: number;
+  tilt: number;
+  vTilt: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  drag: number;
+  gravity: number;
+  shape: 'rect' | 'diamond' | 'circle';
+}
+
+const MAX_NEEDLES = 128;
+const MAX_GLOWS = 16;
+const MAX_BEAMS = 10;
+const MAX_TILES = 72;
 
 const LIGHT_TIER_COLORS: Record<0 | 1 | 2 | 3, { hex: string[]; rgb: string }> = {
   0: { hex: ['#245BDB', '#4B7BF5'], rgb: '36, 91, 219' },
@@ -123,11 +151,33 @@ function createBeamPool(): SweepBeam[] {
   }));
 }
 
+function createTilePool(): CelebrationTile[] {
+  return Array.from({ length: MAX_TILES }, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    w: 7,
+    h: 4,
+    angle: 0,
+    vAngle: 0,
+    tilt: 0,
+    vTilt: 0,
+    life: 0,
+    maxLife: 1.1,
+    color: '#C7F36B',
+    drag: 0.94,
+    gravity: 280,
+    shape: 'rect',
+  }));
+}
+
 /**
  * Precision architectural optical feedback layer (Canvas2D, zero-GC pooled).
  * Uses velocity-aligned hairline light needles, feather-soft ambient caret halos,
- * and horizontal edge light beams — deliberately avoiding childish party confetti
- * or harsh wireframe circles. Runs rAF strictly on-demand (0% CPU when idle).
+ * horizontal edge light beams, and rank-calibrated geometric completion bursts.
+ * Runs rAF strictly on-demand (0% CPU when idle).
  */
 export const TypingFxCanvas = forwardRef<TypingFxCanvasHandle>(
   function TypingFxCanvas(_props, ref) {
@@ -135,9 +185,11 @@ export const TypingFxCanvas = forwardRef<TypingFxCanvasHandle>(
     const needlesRef = useRef<LightNeedle[]>(createNeedlePool());
     const glowsRef = useRef<AmbientGlow[]>(createGlowPool());
     const beamsRef = useRef<SweepBeam[]>(createBeamPool());
+    const tilesRef = useRef<CelebrationTile[]>(createTilePool());
     const needleCursorRef = useRef(0);
     const glowCursorRef = useRef(0);
     const beamCursorRef = useRef(0);
+    const tileCursorRef = useRef(0);
     const rafRef = useRef<number | null>(null);
     const lastTimeRef = useRef(0);
     const reducedMotionRef = useRef(false);
@@ -304,6 +356,57 @@ export const TypingFxCanvas = forwardRef<TypingFxCanvasHandle>(
           ctx.restore();
         }
 
+        // 4. Crisp geometric celebration tiles (round completion bursts)
+        const tiles = tilesRef.current;
+        for (let i = 0; i < tiles.length; i += 1) {
+          const p = tiles[i];
+          if (!p.active) continue;
+          p.life += dt;
+          if (p.life >= p.maxLife) {
+            p.active = false;
+            continue;
+          }
+          anyAlive = true;
+
+          const dragFactor = Math.pow(p.drag, dt * 60);
+          p.vx *= dragFactor;
+          p.vy = p.vy * dragFactor + p.gravity * dt;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.angle += p.vAngle * dt;
+          p.tilt += p.vTilt * dt;
+
+          const t = p.life / p.maxLife;
+          const alpha = t < 0.12 ? t / 0.12 : Math.pow(1 - (t - 0.12) / 0.88, 1.35);
+          const scaleY = Math.max(0.28, Math.abs(Math.cos(p.tilt)));
+
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.angle);
+          ctx.scale(1, scaleY);
+          ctx.globalAlpha = Math.max(0, Math.min(0.95, alpha));
+          ctx.fillStyle = p.color;
+
+          if (p.shape === 'circle') {
+            ctx.beginPath();
+            ctx.arc(0, 0, p.w * 0.48, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (p.shape === 'diamond') {
+            ctx.beginPath();
+            ctx.moveTo(0, -p.h);
+            ctx.lineTo(p.w * 0.65, 0);
+            ctx.lineTo(0, p.h);
+            ctx.lineTo(-p.w * 0.65, 0);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.roundRect(-p.w / 2, -p.h / 2, p.w, p.h, 1.5);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
         if (anyAlive) {
           rafRef.current = requestAnimationFrame(step);
         } else {
@@ -368,13 +471,37 @@ export const TypingFxCanvas = forwardRef<TypingFxCanvasHandle>(
       b.thickness = init.thickness;
     };
 
+    const spawnTile = (init: Omit<CelebrationTile, 'active' | 'life'>) => {
+      if (reducedMotionRef.current) return;
+      const pool = tilesRef.current;
+      const idx = tileCursorRef.current % pool.length;
+      tileCursorRef.current += 1;
+      const p = pool[idx];
+      p.active = true;
+      p.life = 0;
+      p.x = init.x;
+      p.y = init.y;
+      p.vx = init.vx;
+      p.vy = init.vy;
+      p.w = init.w;
+      p.h = init.h;
+      p.angle = init.angle;
+      p.vAngle = init.vAngle;
+      p.tilt = init.tilt;
+      p.vTilt = init.vTilt;
+      p.maxLife = init.maxLife;
+      p.color = init.color;
+      p.drag = init.drag;
+      p.gravity = init.gravity;
+      p.shape = init.shape;
+    };
+
     useImperativeHandle(
       ref,
       () => ({
         emitKeySpark(x, y, comboTier) {
           if (reducedMotionRef.current) return;
           const theme = getTierColors(comboTier);
-          // Feather-soft ambient pulse directly behind the caret
           spawnGlow({
             x,
             y,
@@ -384,7 +511,6 @@ export const TypingFxCanvas = forwardRef<TypingFxCanvasHandle>(
             colorRgb: theme.rgb,
             peakAlpha: 0.16 + comboTier * 0.03,
           });
-          // 2-3 ultra-fine upward micro-needles
           const count = comboTier >= 2 ? 3 : 2;
           for (let i = 0; i < count; i += 1) {
             const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.1;
@@ -417,7 +543,6 @@ export const TypingFxCanvas = forwardRef<TypingFxCanvasHandle>(
             colorRgb: theme.rgb,
             peakAlpha: 0.22 + comboTier * 0.03,
           });
-          // 4 symmetric fine needles radiating cleanly on kana commit
           for (let i = 0; i < 4; i += 1) {
             const angle = -Math.PI * 0.85 + (Math.PI * 0.7 * i) / 3 + (Math.random() - 0.5) * 0.18;
             const speed = 95 + Math.random() * 65;
@@ -455,7 +580,6 @@ export const TypingFxCanvas = forwardRef<TypingFxCanvasHandle>(
               ? ['#5B87F5', '#8AB0F8']
               : ['#245BDB', '#4B7BF5'];
 
-          // Crisp horizontal razor beam tracing the card's bottom rail
           spawnBeam({
             x1: left + 12,
             x2: right - 12,
@@ -465,7 +589,6 @@ export const TypingFxCanvas = forwardRef<TypingFxCanvasHandle>(
             thickness: isPerfect ? 2.6 : 2.0,
           });
 
-          // Delicate rising optical glints distributed along the word rail (zero central confetti ball)
           const count = isPerfect ? 12 : 7;
           const span = Math.max(80, right - left - 36);
           for (let i = 0; i < count; i += 1) {
@@ -490,7 +613,6 @@ export const TypingFxCanvas = forwardRef<TypingFxCanvasHandle>(
         emitComboWave(x, y, comboTier) {
           if (reducedMotionRef.current) return;
           const theme = getTierColors(comboTier);
-          // Subtle horizontal optical gleam right across the combo telemetry
           spawnBeam({
             x1: x - 46,
             x2: x + 46,
@@ -508,6 +630,107 @@ export const TypingFxCanvas = forwardRef<TypingFxCanvasHandle>(
             colorRgb: theme.rgb,
             peakAlpha: 0.2,
           });
+          ensureLoopRunning();
+        },
+
+        emitRoundCelebration(centerX, centerY, rank, isNewBest) {
+          if (reducedMotionRef.current) return;
+          const dark = isDarkModeActive();
+          const isTop = rank === 'S+' || rank === 'S';
+          const isGreat = rank === 'A';
+
+          const palette =
+            isTop || isNewBest
+              ? dark
+                ? ['#C7F36B', '#5B87F5', '#FF885E', '#FBBF24', '#F3F4F2']
+                : ['#8FD129', '#245BDB', '#FF885E', '#F59E0B', '#C7F36B']
+              : isGreat
+                ? dark
+                  ? ['#C7F36B', '#5B87F5', '#8AB0F8']
+                  : ['#245BDB', '#8FD129', '#5B87F5']
+                : dark
+                  ? ['#5B87F5', '#8AB0F8', '#C7F36B']
+                  : ['#245BDB', '#5B87F5', '#A3E635'];
+
+          const glowRgb =
+            rank === 'S+'
+              ? dark
+                ? '199, 243, 107'
+                : '132, 204, 22'
+              : isNewBest
+                ? '255, 136, 94'
+                : dark
+                  ? '91, 135, 245'
+                  : '36, 91, 219';
+
+          // Warm radiant bloom behind the Rank Seal
+          spawnGlow({
+            x: centerX,
+            y: centerY,
+            radius: 18,
+            maxRadius: isTop || isNewBest ? 170 : 120,
+            maxLife: 0.72,
+            colorRgb: glowRgb,
+            peakAlpha: isTop || isNewBest ? 0.32 : 0.22,
+          });
+
+          // Crisp twin horizontal optical sweeps framing the result header
+          const sweepSpan = Math.min(340, window.innerWidth * 0.42);
+          spawnBeam({
+            x1: centerX - sweepSpan * 0.45,
+            x2: centerX + sweepSpan,
+            y: centerY + 34,
+            maxLife: 0.56,
+            colorRgb: glowRgb,
+            thickness: 2.4,
+          });
+
+          // Radial optical light needles bursting cleanly from the emblem
+          const needleCount = isTop || isNewBest ? 24 : isGreat ? 16 : 10;
+          for (let i = 0; i < needleCount; i += 1) {
+            const angle =
+              (Math.PI * 2 * i) / needleCount + (Math.random() - 0.5) * 0.22;
+            const speed = (isTop || isNewBest ? 190 : 140) + Math.random() * 140;
+            spawnNeedle({
+              x: centerX + Math.cos(angle) * 14,
+              y: centerY + Math.sin(angle) * 14,
+              vx: Math.cos(angle) * speed,
+              vy: Math.sin(angle) * speed - 35,
+              length: 14 + Math.random() * 10,
+              width: 1.65,
+              maxLife: 0.42 + Math.random() * 0.22,
+              color: palette[i % palette.length],
+              drag: 0.91,
+              gravity: 90,
+            });
+          }
+
+          // Architectural geometric confetti tiles (crisp rectangles, diamonds, and brand dots)
+          const tileCount = isTop || isNewBest ? 46 : isGreat ? 28 : 16;
+          const shapes: CelebrationTile['shape'][] = ['rect', 'rect', 'diamond', 'circle'];
+          for (let i = 0; i < tileCount; i += 1) {
+            const fanAngle =
+              -Math.PI * 0.92 + Math.random() * Math.PI * 0.84;
+            const speed = (isTop || isNewBest ? 220 : 170) + Math.random() * 240;
+            spawnTile({
+              x: centerX + (Math.random() - 0.5) * 44,
+              y: centerY + (Math.random() - 0.5) * 24,
+              vx: Math.cos(fanAngle) * speed * (0.85 + Math.random() * 0.5),
+              vy: Math.sin(fanAngle) * speed - 70,
+              w: 6 + Math.random() * 5,
+              h: 3.5 + Math.random() * 3.5,
+              angle: Math.random() * Math.PI * 2,
+              vAngle: (Math.random() - 0.5) * 9,
+              tilt: Math.random() * Math.PI,
+              vTilt: 5 + Math.random() * 8,
+              maxLife: 0.95 + Math.random() * 0.65,
+              color: palette[i % palette.length],
+              drag: 0.955,
+              gravity: 340 + Math.random() * 120,
+              shape: shapes[i % shapes.length],
+            });
+          }
+
           ensureLoopRunning();
         },
       }),

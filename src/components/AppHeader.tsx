@@ -4,6 +4,7 @@ import type { AppMode } from '../types/qa';
 interface AppHeaderProps {
   appMode: AppMode;
   reviewDueCount: number;
+  reviewPulseKey?: number;
   settingsOpen: boolean;
   onSwitchMode: (mode: AppMode) => void;
   onOpenSettings: () => void;
@@ -12,6 +13,7 @@ interface AppHeaderProps {
 export function AppHeader({
   appMode,
   reviewDueCount,
+  reviewPulseKey = 0,
   settingsOpen,
   onSwitchMode,
   onOpenSettings,
@@ -68,10 +70,10 @@ export function AppHeader({
             className="inline-flex items-center gap-2 font-display text-lg sm:text-xl font-extrabold tracking-[-0.04em] text-[#202124] dark:text-[#F3F4F2] hover:opacity-80 transition-opacity whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245BDB] dark:focus-visible:ring-[#5B87F5] rounded-md"
           >
             <img
-              src="/favicon.svg"
+              src="/brand-mark.png"
               alt=""
               aria-hidden="true"
-              className="w-6 h-6 sm:w-6.5 sm:h-6.5 shrink-0 select-none"
+              className="h-4.5 sm:h-5 w-auto shrink-0 select-none"
             />
             <span>TYPLE</span>
           </button>
@@ -85,6 +87,8 @@ export function AppHeader({
         >
           {navItems.map((item) => {
             const active = appMode === item.id;
+            const isReview = item.id === 'review';
+            const hasPulse = isReview && reviewPulseKey > 0;
             return (
               <button
                 key={item.id}
@@ -99,15 +103,27 @@ export function AppHeader({
                     : 'font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#202124] dark:hover:text-[#F3F4F2]'
                 }`}
               >
-                <span>{item.label}</span>
-                {item.badge !== undefined && (
+                {hasPulse && (
                   <span
-                    data-testid="nav-review-due-count"
-                    className="font-mono text-[11px] font-bold text-[#B8421B] dark:text-[#FF885E] tabular-nums"
-                  >
-                    {item.badge}
-                  </span>
+                    key={`desktop-ripple-${reviewPulseKey}`}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-[-6px] inset-y-2 rounded-lg border-2 border-[#FF885E] animate-review-ripple"
+                  />
                 )}
+                <span
+                  key={hasPulse ? `desktop-label-${reviewPulseKey}` : undefined}
+                  className={hasPulse ? 'inline-flex items-center gap-1.5 animate-review-receive' : 'inline-flex items-center gap-1.5'}
+                >
+                  <span>{item.label}</span>
+                  {item.badge !== undefined && (
+                    <span
+                      data-testid="nav-review-due-count"
+                      className="font-mono text-[11px] font-bold text-[#B8421B] dark:text-[#FF885E] tabular-nums"
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </span>
                 {active && (
                   <span
                     aria-hidden="true"
@@ -141,6 +157,8 @@ export function AppHeader({
       >
         {navItems.map((item) => {
           const active = appMode === item.id;
+          const isReview = item.id === 'review';
+          const hasPulse = isReview && reviewPulseKey > 0;
           return (
             <button
               key={item.id}
@@ -153,12 +171,24 @@ export function AppHeader({
                   : 'font-medium text-[#5F6368] dark:text-[#9AA0A6]'
               }`}
             >
-              <span>{item.label}</span>
-              {item.badge !== undefined && (
-                <span className="font-mono text-[10px] font-bold text-[#B8421B] dark:text-[#FF885E] tabular-nums">
-                  {item.badge}
-                </span>
+              {hasPulse && (
+                <span
+                  key={`mobile-ripple-${reviewPulseKey}`}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-1 inset-y-1 rounded-md border-2 border-[#FF885E] animate-review-ripple"
+                />
               )}
+              <span
+                key={hasPulse ? `mobile-label-${reviewPulseKey}` : undefined}
+                className={hasPulse ? 'inline-flex items-center gap-0.5 animate-review-receive' : 'inline-flex items-center gap-0.5'}
+              >
+                <span>{item.label}</span>
+                {item.badge !== undefined && (
+                  <span className="font-mono text-[10px] font-bold text-[#B8421B] dark:text-[#FF885E] tabular-nums">
+                    {item.badge}
+                  </span>
+                )}
+              </span>
               {active && (
                 <span
                   aria-hidden="true"

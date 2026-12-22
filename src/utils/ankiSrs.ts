@@ -370,6 +370,48 @@ export function applyAnkiRatingToProgress(
   };
 }
 
+/**
+ * Manually enrolls a card into the Anki Review Deck so it appears immediately
+ * in the Review queue without erasing historical clears or best scores.
+ */
+export function enrollCardInReviewDeck(
+  store: TypingProgressStore,
+  cardId: string,
+  now: Date = new Date()
+): TypingProgressStore {
+  const nowMs = now.getTime();
+  const synced = syncProgressDate(store, now);
+  const prev = synced.cardRecords[cardId];
+  const prevAcc = getCardAccuracyStats(prev);
+  const prevEase = getCardEaseFactor(prev);
+  const prevMem = getCardMemoryLevel(prev);
+
+  const nextRecord: CardTypingRecord = {
+    clears: prev?.clears ?? 0,
+    perfectClears: prev?.perfectClears ?? 0,
+    misses: prev?.misses ?? 0,
+    skips: prev?.skips ?? 0,
+    lastPracticedAt: prev?.lastPracticedAt ?? nowMs,
+    memoryLevel: Math.min(1, prevMem) as CardMemoryLevel,
+    nextReviewAt: nowMs,
+    srsState: 'relearning',
+    easeFactor: prevEase,
+    intervalDays: 0,
+    learningStep: 0,
+    lapses: Math.max(1, prev?.lapses ?? 0),
+    attempts: prevAcc.attempts,
+    cleanAnswers: prevAcc.cleanAnswers,
+  };
+
+  return {
+    ...synced,
+    cardRecords: {
+      ...synced.cardRecords,
+      [cardId]: nextRecord,
+    },
+  };
+}
+
 export interface AnkiReviewEntry {
   card: QaCard;
   record: CardTypingRecord;

@@ -292,6 +292,128 @@ html.dark input[type="range"].study-slider::-moz-range-thumb {
   animation: caret-breathe 1.05s ease-in-out infinite;
 }
 
+@keyframes review-tab-receive {
+  0% {
+    transform: scale(1);
+  }
+  32% {
+    transform: scale(1.16) translateY(-1px);
+  }
+  68% {
+    transform: scale(0.96);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-review-receive {
+  animation: review-tab-receive 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes review-tab-ripple {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+.animate-review-ripple {
+  animation: review-tab-ripple 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes rank-stamp {
+  0% {
+    transform: scale(1.55) rotate(-7deg);
+    opacity: 0;
+  }
+  58% {
+    transform: scale(0.94) rotate(1.5deg);
+    opacity: 1;
+  }
+  82% {
+    transform: scale(1.04) rotate(-0.5deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.animate-rank-stamp {
+  animation: rank-stamp 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes rank-halo-expand {
+  0% {
+    transform: scale(0.72);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.animate-rank-halo {
+  animation: rank-halo-expand 760ms cubic-bezier(0.16, 1, 0.3, 1) 110ms both;
+}
+
+@keyframes result-rise {
+  0% {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-result-rise {
+  animation: result-rise 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes bar-segment-pop {
+  0% {
+    transform: scaleY(0.18);
+    opacity: 0;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.animate-bar-segment {
+  transform-origin: bottom;
+  animation: bar-segment-pop 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes new-best-pop {
+  0% {
+    transform: scale(0.75) translateY(4px);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.08) translateY(-1px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-new-best {
+  animation: new-best-pop 420ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
